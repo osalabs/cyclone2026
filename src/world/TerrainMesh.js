@@ -1,162 +1,163 @@
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import * as THREE from '../../vendor/three.module.min.js';
+import { RNG } from '../engine/RNG.js';
+import { clamp, TAU } from '../systems/utils.js';
+import { instances, Model } from './Model.js';
+import { groundAt, nearestIsland } from './Surface.js';
 
-const SEA = new THREE.Color('#82E1F2');
-const SHORE = new THREE.Color('#F2E66A');
-const LAND_LIGHT = new THREE.Color('#83DE5C');
-const LAND_MAIN = new THREE.Color('#71D040');
-const LAND_DARK = new THREE.Color('#5CB838');
-const LAND_DEEP = new THREE.Color('#489C2E');
-
-function sampleHeight(world, x, z) {
-  const fx = (x / world.size + 0.5) * (world.n - 1);
-  const fz = (z / world.size + 0.5) * (world.n - 1);
-  const ix = Math.max(0, Math.min(world.n - 1, Math.round(fx)));
-  const iz = Math.max(0, Math.min(world.n - 1, Math.round(fz)));
-  return world.h[iz * world.n + ix];
-}
-
-function terrainColor(h) {
-  if (h < 0.18) return [SEA.r, SEA.g, SEA.b];
-  if (h < 0.205) return [SHORE.r, SHORE.g, SHORE.b];
-  if (h < 0.33) return [LAND_LIGHT.r, LAND_LIGHT.g, LAND_LIGHT.b];
-  if (h < 0.47) return [LAND_MAIN.r, LAND_MAIN.g, LAND_MAIN.b];
-  if (h < 0.62) return [LAND_DARK.r, LAND_DARK.g, LAND_DARK.b];
-  return [LAND_DEEP.r, LAND_DEEP.g, LAND_DEEP.b];
-}
-
-function seedNumber(seedText) {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < seedText.length; i++) {
-    h ^= seedText.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function hash2(x, y, s) {
-  const v = Math.sin((x * 127.1 + y * 311.7 + s * 0.013) * 12.9898) * 43758.5453123;
-  return v - Math.floor(v);
-}
-
-function buildSeaWaves(world, seaY) {
-  const seed = seedNumber(world.seedText || 'SEA');
-  const n = world.n;
-  const size = world.size;
-  const transforms = [];
-  const step = 4;
-  const toWorld = (gx, gy) => ({
-    x: (gx / (n - 1) - 0.5) * size,
-    z: (gy / (n - 1) - 0.5) * size,
-  });
-
-  for (let y = 2; y < n - 2; y += step) {
-    for (let x = 2; x < n - 2; x += step) {
-      const i = y * n + x;
-      if (world.mask[i]) continue;
-      const r = hash2(x, y, seed);
-      if (r > 0.24) continue;
-
-      const jitterX = (hash2(x + 13, y + 5, seed) - 0.5) * step * 0.45;
-      const jitterY = (hash2(x + 7, y + 17, seed) - 0.5) * step * 0.45;
-      const p = toWorld(x + jitterX, y + jitterY);
-      transforms.push({
-        x: p.x,
-        z: p.z,
-        y: seaY + 0.032,
-        w: 0.55 + hash2(x + 3, y + 9, seed) * 1.1,
-        d: 0.08 + hash2(x + 21, y + 11, seed) * 0.08,
-        rot: (hash2(x + 31, y + 27, seed) - 0.5) * 0.22,
-      });
-      if (r < 0.11) {
-        transforms.push({
-          x: p.x + (hash2(x + 2, y + 19, seed) - 0.5) * 0.9,
-          z: p.z + (hash2(x + 8, y + 23, seed) - 0.5) * 0.6,
-          y: seaY + 0.034,
-          w: 0.38 + hash2(x + 16, y + 33, seed) * 0.5,
-          d: 0.07,
-          rot: (hash2(x + 41, y + 29, seed) - 0.5) * 0.16,
-        });
-      }
+function land(world, rng, tile, material) {
+  const { n, size, h } = world, step = size / (n - 1);
+  const points = [], colors = [];
+  const sand = new THREE.Color('#ffd88e'), turf = new THREE.Color('#a5ce4b');
+  const green = new THREE.Color('#58b74a'), rock = new THREE.Color('#958471');
+  const hue = new THREE.Color();
+  function facet(a, b, c) {
+    if (h[a] < 0 && h[b] < 0 && h[c] < 0) return;
+    const height = (h[a] + h[b] + h[c]) / 3;
+    const slope = Math.max(h[a], h[b], h[c]) - Math.min(h[a], h[b], h[c]);
+    hue.copy(sand).lerp(turf, clamp((height - 0.84) / 0.59));
+    hue.lerp(green, clamp((height - 1.5) / 3));
+    hue.lerp(rock, clamp((slope - 0.94) * 2.6));
+    hue.multiplyScalar(rng.range(0.925, 1.06));
+    for (const i of [a, b, c]) {
+      points.push((i % n) * step - size / 2, h[i], Math.floor(i / n) * step - size / 2);
+      colors.push(hue.r, hue.g, hue.b);
     }
   }
-
-  if (!transforms.length) return null;
-  const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({
-    color: '#ecfbff',
-    transparent: true,
-    opacity: 0.42,
-    depthWrite: false,
-  });
-  const mesh = new THREE.InstancedMesh(geo, mat, transforms.length);
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const s = new THREE.Vector3();
-  const p = new THREE.Vector3();
-  const e = new THREE.Euler();
-  for (let i = 0; i < transforms.length; i++) {
-    const t = transforms[i];
-    p.set(t.x, t.y, t.z);
-    e.set(0, t.rot, 0);
-    q.setFromEuler(e);
-    s.set(t.w, 1, t.d);
-    m.compose(p, q, s);
-    mesh.setMatrixAt(i, m);
+  for (let z = tile.z; z < tile.z + tile.rows; z++) {
+    for (let x = tile.x; x < tile.x + tile.cols; x++) {
+      const i = z * n + x;
+      facet(i, i + n, i + 1);
+      facet(i + n + 1, i + 1, i + n);
+    }
   }
-  mesh.instanceMatrix.needsUpdate = true;
-  mesh.renderOrder = 4;
+  if (!points.length) return null;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.receiveShadow = true;
   return mesh;
 }
 
-export function buildTerrain(world) {
-  const geo = new THREE.PlaneGeometry(world.size, world.size, world.n - 1, world.n - 1).toNonIndexed();
+function waterMaterial(time) {
+  const water = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+  // Depth is interpolated on precisely the same triangles as the coast.
+  // Bands of surf follow the shoreline without a second collision mask.
+  water.onBeforeCompile = shader => {
+    shader.uniforms.seaTime = time;
+    shader.vertexShader = 'attribute float depth; varying vec3 sea;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nsea = vec3(position.xz, -depth);');
+    shader.fragmentShader = 'uniform float seaTime; varying vec3 sea;\n' + shader.fragmentShader.replace(
+      '#include <color_fragment>', `
+        vec2 p = sea.xy;
+        float t = seaTime * 1.25;
+        // Bend the short wave crests around slower swells so long
+        // crossings have moving landmarks without a repeating dot grid.
+        float drift = sin(p.y*0.032 + 1.4*cos(p.x*0.049) - t*0.13);
+        float swell = 0.8*drift + 0.7*sin(dot(p, vec2(0.073, 0.14)) + 3.1*drift - 0.36*t)
+          + 0.5*sin(dot(p, vec2(-0.17, 0.058)) + 1.6*sin(p.y*0.21) + 0.23*t);
+        p += vec2(sin(p.y*0.43 + swell), sin(p.x*0.34 + t*0.52)) * 0.57;
+        p.y += 0.65 * swell;
+        float wave = sin(p.x * 0.82 + t) + sin(p.y * 1.7 + p.x * 0.4 - t);
+        float depth = sea.z + wave * 0.05;
+        vec3 deep = mix(vec3(0.005,0.125,0.32), vec3(0.009,0.235,0.44), 0.5 + swell*0.25);
+        vec3 blue = mix(vec3(0.01,0.48,0.58), deep, smoothstep(1.2,6.,depth));
+        vec3 lagoon = mix(vec3(0.27,0.89,0.68), blue, smoothstep(0.0,2.2,depth));
+        float foam = 1. - smoothstep(0.06,0.19,depth);
+        foam += 0.6 * (1. - smoothstep(0.0,0.042,abs(depth - 0.43 + sin(t + wave)*0.14)));
+        float ripple = sin(4.9*p.y + wave*1.3 + t) + sin(p.x*1.49 - t) + sin(3.7*p.y - p.x*0.39);
+        float glint = smoothstep(2.47,2.96,ripple + swell*0.12);
+        diffuseColor.rgb = mix(lagoon * (1.0 + ripple * 0.033),vec3(0.81,1.0,1.0),clamp(foam + glint*0.6,0.,1.));
+      `);
+  };
+  return water;
+}
+
+function ocean({ size, n, h }, { x, z, cols, rows }, water) {
+  const step = size / (n - 1);
+  // Skip the dense coastal tessellation in tiles of constant depth.
+  const depth = new Float32Array((cols + 1) * (rows + 1));
+  for (let i = 0; i <= rows; i++) {
+    const start = (z + i) * n + x;
+    depth.set(h.subarray(start, start + cols + 1), i * (cols + 1));
+  }
+  const deep = depth.every(y => y === depth[0]);
+  const geo = new THREE.PlaneGeometry(cols * step, rows * step, deep ? 1 : cols, deep ? 1 : rows);
   geo.rotateX(-Math.PI / 2);
+  geo.translate((x + cols / 2) * step - size / 2, 0, (z + rows / 2) * step - size / 2);
+  geo.setAttribute('depth', new THREE.BufferAttribute(deep ? depth.slice(0, 4) : depth, 1));
+  const mesh = new THREE.Mesh(geo, water);
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
-  const pos = geo.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  const seaY = 0.18 * 8;
-  const quantStep = 0.26;
-
-  for (let i = 0; i < pos.count; i += 3) {
-    let hAvg = 0;
-    for (let v = 0; v < 3; v++) {
-      const idx = i + v;
-      const h = sampleHeight(world, pos.getX(idx), pos.getZ(idx));
-      hAvg += h;
-      const y = h < 0.18 ? seaY : Math.floor((h * 8) / quantStep) * quantStep;
-      pos.setY(idx, y);
-    }
-    hAvg /= 3;
-    const [r, g, b] = terrainColor(hAvg);
-    for (let v = 0; v < 3; v++) {
-      const c = (i + v) * 3;
-      colors[c] = r;
-      colors[c + 1] = g;
-      colors[c + 2] = b;
+export function buildTerrain(world, time) {
+  const group = new THREE.Group();
+  const rng = new RNG(world.seed + '/scenery');
+  const water = waterMaterial(time);
+  const ground = new THREE.MeshLambertMaterial({ vertexColors: true });
+  // Tile along shared cell boundaries. Three can reject distant tiles
+  // before submitting the whole archipelago to the GPU on every frame.
+  const cells = world.n - 1, stride = 40;
+  for (let z = 0; z < cells; z += stride) {
+    for (let x = 0; x < cells; x += stride) {
+      const tile = { x, z, cols: Math.min(cells - x, stride), rows: Math.min(cells - z, stride) };
+      const terrain = land(world, rng, tile, ground);
+      if (terrain) group.add(terrain);
+      group.add(ocean(world, tile, water));
     }
   }
-
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  const terrain = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true }));
-  const group = new THREE.Group();
-  group.add(terrain);
-  const waves = buildSeaWaves(world, seaY);
-  if (waves) group.add(waves);
+  const horizon = new THREE.Mesh(new THREE.PlaneGeometry(2 * world.size, 2 * world.size).rotateX(-Math.PI / 2),
+    new THREE.MeshLambertMaterial({ color: '#145f95' }));
+  horizon.position.y = -0.09;
+  group.add(horizon);
+  // Small shoreline clusters with their foundations below the surface.
+  const stone = new Model(), placements = [];
+  stone.rock('#82766b', [0.88, 0.57, 0.76], [0, 0, 0]);
+  stone.rock('#b0a089', [0.61, 0.42, 0.48], [0.79, -0.04, 0.34]);
+  stone.rock('#a48f7a', [0.42, 0.33, 0.4], [0.08, 0, 0.78]);
+  for (const island of world.islands) {
+    for (let i = 0; i < 64; i++) {
+      const a = rng.range(0, TAU), r = island.radius * rng.range(0.37, 1);
+      const x = island.x + Math.cos(a) * r, z = island.z + Math.sin(a) * r;
+      const y = groundAt(world, x, z);
+      if (y < -0.7 || y > 0.77 || nearestIsland(world, { x, z }) !== island) continue;
+      placements.push({ x, y: Math.max(-0.28, y - 0.14), z, rotation: a, scale: rng.range(0.44, 1.35) });
+    }
+  }
+  group.add(instances(stone, placements));
   return group;
 }
 
-export function sampleGroundHeight(world, x, z) {
-  const fx = (x / world.size + 0.5) * (world.n - 1);
-  const fz = (z / world.size + 0.5) * (world.n - 1);
-  const ix = Math.max(0, Math.min(world.n - 1, Math.round(fx)));
-  const iz = Math.max(0, Math.min(world.n - 1, Math.round(fz)));
-  return world.h[iz * world.n + ix] * 8;
-}
-
-export function isLand(world, x, z) {
-  const fx = (x / world.size + 0.5) * (world.n - 1);
-  const fz = (z / world.size + 0.5) * (world.n - 1);
-  const ix = Math.max(0, Math.min(world.n - 1, Math.round(fx)));
-  const iz = Math.max(0, Math.min(world.n - 1, Math.round(fz)));
-  return world.mask[iz * world.n + ix] === 1;
+export function createSky(seed) {
+  const model = new Model();
+  const rng = new RNG(seed + '/sky');
+  for (let i = 0; i < 34; i++) {
+    const a = i / 34 * TAU, r = rng.range(108, 152), y = rng.range(8, 34);
+    for (let k = 0; k < 6; k++) {
+      const radius = rng.range(3, 8);
+      model.rock('#fff7ee', [radius * 1.5, radius * 0.65, radius],
+        [Math.cos(a) * r + k * 3, y + rng.range(-2, 2), Math.sin(a) * r]);
+    }
+  }
+  const clouds = model.mesh();
+  clouds.material.emissive.set('#92a5b3');
+  clouds.castShadow = clouds.receiveShadow = false;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(440, 32, 24), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    vertexShader: `varying float v;
+      void main() {
+        v = normalize(position).y;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+      }`,
+    fragmentShader: `varying float v;
+      void main() {
+        gl_FragColor = vec4(mix(vec3(0.503,0.776,0.847),vec3(0.015,0.37,0.89),smoothstep(0.,0.26,v)),1.);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  dome.renderOrder = -1;
+  dome.add(clouds);
+  return dome;
 }

@@ -1,77 +1,45 @@
 import { CONFIG } from '../config.js';
-import { isLand, sampleGroundHeight } from '../world/TerrainMesh.js';
+import { surfaceAt } from '../world/Surface.js';
+import { clamp } from './utils.js';
 
-export class PhysicsSystem {
-  update(state) {
-    const { heli, world } = state;
-    heli.pos.x = Math.max(-CONFIG.worldSize * 0.5, Math.min(CONFIG.worldSize * 0.5, heli.pos.x));
-    heli.pos.z = Math.max(-CONFIG.worldSize * 0.5, Math.min(CONFIG.worldSize * 0.5, heli.pos.z));
-    heli.groundY = sampleGroundHeight(world, heli.pos.x, heli.pos.z);
-    heli.onLand = isLand(world, heli.pos.x, heli.pos.z);
+function hitsBuilding(b, h) {
+  const dx = h.x - b.x, dz = h.z - b.z;
+  const c = Math.cos(b.rotation), s = Math.sin(b.rotation);
+  const x = Math.max(0, Math.abs(c * dx - s * dz) - b.width / 2);
+  const z = Math.max(0, Math.abs(s * dx + c * dz) - b.depth / 2);
+  return x * x + z * z < 1;
+}
 
-    let surfaceY = heli.groundY;
-    let padY = null;
-    if (world.helipads?.length) {
-      for (const pad of world.helipads) {
-        const r = (pad.radius || 2.2) + 0.7;
-        const dx = heli.pos.x - pad.x;
-        const dz = heli.pos.z - pad.z;
-        if (dx * dx + dz * dz > r * r) continue;
-        const top = (pad.y ?? sampleGroundHeight(world, pad.x, pad.z)) + 0.26;
-        if (top > surfaceY) {
-          surfaceY = top;
-          padY = top;
-        }
-      }
-    }
-    heli.surfaceY = surfaceY;
-    heli.padY = padY;
-    const clearance = heli.alt - surfaceY;
-
-    if (heli.landed) {
-      if (!heli.onLand) {
-        heli.landed = false;
-      } else {
-        heli.alt = surfaceY + CONFIG.heliGroundClearance;
-        heli.verticalSpeed = 0;
-        heli.fallDistance = 0;
-        heli.descentPauseTime = 0;
-      }
-    }
-
-    if (!heli.landed && heli.onLand && clearance <= CONFIG.heliGroundClearance) {
-      const impactV = Math.max(0, -heli.verticalSpeed);
-      const hardLanding = impactV > CONFIG.safeLandingVSpeed && (heli.fallDistance || 0) >= CONFIG.hardLandingMinDrop;
-      const horizontalImpact = heli.speed > CONFIG.safeLandingHSpeed && heli.verticalSpeed > -1.6;
-      const risingImpact = heli.verticalSpeed > 1.2;
-      if (hardLanding || horizontalImpact || risingImpact) {
-        if (!state.crashReason) state.crashReason = hardLanding ? 'Hard landing' : 'Terrain collision';
-      } else {
-        heli.landed = true;
-        heli.alt = surfaceY + CONFIG.heliGroundClearance;
-        heli.speedLevel = 0;
-        heli.speed = 0;
-        heli.verticalSpeed = 0;
-        heli.fallDistance = 0;
-        heli.descentPauseTime = 0;
-      }
-    }
-
-    if (!state.crashReason && world.obstacles?.length) {
-      const heliR = 1.1;
-      const heliBottom = heli.alt - CONFIG.heliGroundClearance;
-      for (const o of world.obstacles) {
-        const dx = heli.pos.x - o.x;
-        const dz = heli.pos.z - o.z;
-        const rr = heliR + o.r;
-        if (dx * dx + dz * dz > rr * rr) continue;
-        if (heliBottom <= o.topY - 0.04) {
-          state.crashReason = o.kind === 'building' ? 'Building collision' : 'Tree collision';
-          break;
-        }
-      }
-    }
-
-    if (heli.alt <= 0.02 && !heli.landed && !state.crashReason) state.crashReason = 'Sea impact';
+export function resolveFlight(state, dt) {
+  const { heli: h, world } = state;
+  const limit = world.size / 2;
+  const edge = Math.max(Math.abs(h.x), Math.abs(h.z));
+  state.edge = edge > limit - 12;
+  if (edge >= limit) {
+    h.x = clamp(h.x, -limit, limit);
+    h.z = clamp(h.z, -limit, limit);
+    h.speed = h.level = 0;
   }
+  h.surface = surfaceAt(world, h);
+  const bottom = h.alt - CONFIG.clearance;
+  h.height = Math.max(0, bottom - h.surface.y);
+  if (h.landed) return;
+  if (!h.surface.land) h.landing = false;
+
+  for (const b of world.buildings) {
+    if (bottom < b.y + b.height && hitsBuilding(b, h)) return 'Building collision';
+  }
+  for (const t of world.trees) {
+    if (bottom > t.y + t.height) continue;
+    const r = 0.85 + t.scale * (t.kind === 'pine' ? 0.85 : 1.1);
+    if ((h.x - t.x) ** 2 + (h.z - t.z) ** 2 < r * r) return 'Tree collision';
+  }
+
+  if (h.height > 0.001) return;
+  if (!h.surface.land) return 'Sea impact';
+  if (Math.abs(h.speed) > 2.5) return 'Terrain collision';
+  if ((state.previousAlt - h.alt) / dt > 8.5) return 'Hard landing';
+  Object.assign(h, { landed: true, landing: false,
+    speed: 0, level: 0, pitch: 0, roll: 0, vertical: 0, throttle: 0,
+    alt: h.surface.y + CONFIG.clearance, height: 0 });
 }

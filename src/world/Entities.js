@@ -1,467 +1,238 @@
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import * as THREE from '../../vendor/three.module.min.js';
+import { CONFIG } from '../config.js';
+import { TAU } from '../systems/utils.js';
+import { Model } from './Model.js';
 
-export function createHelicopter() {
-  const g = new THREE.Group();
-  const flat = { flatShading: true, side: THREE.DoubleSide };
-  const redMat = new THREE.MeshStandardMaterial({ color: '#eb5347', roughness: 0.8, metalness: 0.08, ...flat });
-  const redDarkMat = new THREE.MeshStandardMaterial({ color: '#d4473d', roughness: 0.84, metalness: 0.1, ...flat });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: '#f5f4ef', roughness: 0.68, metalness: 0.04, ...flat });
-  const darkMat = new THREE.MeshStandardMaterial({ color: '#14161a', roughness: 0.92, metalness: 0.12, ...flat });
-  const trimMat = new THREE.MeshStandardMaterial({ color: '#444c58', roughness: 0.72, metalness: 0.18, ...flat });
-  const frontGlassMat = new THREE.MeshStandardMaterial({
-    color: '#5b6572',
-    transparent: true,
-    opacity: 0.92,
-    roughness: 0.22,
-    metalness: 0.08,
-    ...flat,
-  });
-  const sideGlassMat = new THREE.MeshStandardMaterial({ color: '#49515d', roughness: 0.4, metalness: 0.16, ...flat });
+const cream = '#fff4d5', ink = '#17344c', gold = '#ffb82d', red = '#fa4c2d';
 
-  const addMesh = (mesh, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
-    mesh.position.set(x, y, z);
-    mesh.rotation.set(rx, ry, rz);
-    mesh.scale.set(sx, sy, sz);
-    g.add(mesh);
-    return mesh;
-  };
+export function createSling(kind) {
+  const m = new Model();
+  const h = CONFIG.rope.hookHeight[kind];
+  for (const s of [-1, 1]) {
+    if (kind === 'crate') {
+      for (const z of [-0.58, 0.58]) m.link(ink, 0.036, [s * 0.73, 1.42 - h, z], [0, 0, 0]);
+    } else {
+      m.link(ink, 0.033, [s * 0.29, 1.04 - h, 0], [s * 0.39, -0.32, 0]);
+      m.link(ink, 0.033, [s * 0.39, -0.32, 0], [0, 0, 0]);
+    }
+  }
+  return m.mesh();
+}
 
-  const createLoftGeometry = (slices, radialSegments = 10) => {
-    const positions = [];
-    const indices = [];
-    const ringSize = radialSegments;
-    for (const slice of slices) {
-      const cx = slice.x || 0;
-      const cy = slice.y || 0;
-      for (let i = 0; i < radialSegments; i++) {
-        const a = (i / radialSegments) * Math.PI * 2;
-        const ca = Math.cos(a);
-        const sa = Math.sin(a);
-        const rx = Math.sign(ca) * Math.pow(Math.abs(ca), 1.16) * (slice.w * 0.5);
-        const ry = Math.sign(sa) * Math.pow(Math.abs(sa), 1.05) * (slice.h * 0.5);
-        positions.push(cx + rx, cy + ry, slice.z);
+export function createCrate() {
+  const m = new Model();
+  m.box('#e17720', [1.92, 1.34, 1.62], [0, 0.67, 0]);
+  m.box(gold, [2, 0.24, 1.7], [0, 1.27, 0]);
+  m.box(ink, [1.99, 0.15, 1.69], [0, 0.12, 0]);
+  for (const s of [-1, 1]) {
+    m.box(ink, [0.144, 1.42, 1.73], [s * 0.73, 0.72, 0]);
+    m.box(cream, [0.88, 0.82, 0.04], [0, 0.68, s * 0.81]);
+    for (const [w, h] of [[0.58, 0.18], [0.18, 0.58]]) {
+      m.box(red, [w, h, 0.045], [0, 0.68, 0.834 * s]);
+    }
+  }
+  m.box(cream, [1.08, 0.06, 1.17], [0, 1.4, 0]);
+  m.box(red, [0.81, 0.07, 0.26], [0, 1.415, 0]);
+  m.box(red, [0.26, 0.07, 0.81], [0, 1.415, 0]);
+  return m.mesh();
+}
+
+export function createPad({ radius: r, kind }) {
+  const m = new Model();
+  const color = kind === 'base' ? '#ff8f26' : '#5ef1db';
+  m.tube(ink, r, r + 0.16, 0.56, [0, -0.11, 0], 32);
+  m.tube('#456170', r * 0.96, r * 0.96, 0.05, [0, 0.19, 0], 32);
+  m.part(new THREE.RingGeometry(r * 0.71, r * 0.79, 40), color, [0, CONFIG.padHeight, 0], [1, 1, 1], [-Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 16; i++) {
+    const a = i * TAU / 16;
+    m.box(i % 4 === 0 ? color : cream, [0.62, 0.03, 0.16],
+      [Math.sin(a) * r * 0.9, 0.22, Math.cos(a) * r * 0.9], [0, a, 0]);
+  }
+  for (const s of [-1, 1]) m.box(cream, [r * 0.17, 0.025, r * 0.89], [s * r * 0.25, 0.22, 0]);
+  m.box(cream, [r * 0.5, 0.025, r * 0.18], [0, 0.22, 0]);
+  return m.mesh();
+}
+
+export function treeModel(kind) {
+  const m = new Model();
+  const wood = '#80492e';
+  if (kind === 'palm') {
+    m.link(wood, 0.23, [0, -0.42, 0], [0.39, 2.4, 0], 0.15);
+    m.link('#98633b', 0.16, [0.39, 2.37, 0], [0.73, 4, 0], 0.12);
+    for (let i = 0; i < 10; i++) {
+      const a = i * TAU / 10;
+      const pt = (r, y, w = 0) => [0.73 + r * Math.cos(a) - w * Math.sin(a), y, r * Math.sin(a) + w * Math.cos(a)];
+      const top = i % 2 ? 4.42 : 4.94;
+      const leaf = pt(1.04, top);
+      const tip = pt(i % 2 ? 2.25 : 1.57, i % 2 ? 3.28 : 4.26);
+      for (const s of [-1, 1]) {
+        const color = s < 0 ? '#8ac63e' : i % 2 ? '#278955' : '#48ac45';
+        m.face(color, pt(0, 3.93), pt(0.87, top - 0.23, s * 0.4), leaf);
+        m.face(color, pt(0.87, top - 0.23, s * 0.4), tip, leaf);
       }
     }
-
-    for (let s = 0; s < slices.length - 1; s++) {
-      const curr = s * ringSize;
-      const next = (s + 1) * ringSize;
-      for (let i = 0; i < radialSegments; i++) {
-        const a = curr + i;
-        const b = curr + ((i + 1) % radialSegments);
-        const c = next + i;
-        const d = next + ((i + 1) % radialSegments);
-        indices.push(a, c, b, b, c, d);
-      }
+    m.rock(wood, [0.38, 0.26, 0.36], [0.72, 3.92, 0]);
+  } else if (kind === 'pine') {
+    m.tube(wood, 0.14, 0.25, 2.7, [0, 0.89, 0]);
+    for (const [i, color] of ['#156450', '#24874f', '#58aa53'].entries()) {
+      m.tube(color, 0, 1.34 - i * 0.23, 2.36, [0, 2.18 + i * 0.82, 0], 7);
     }
+  } else {
+    m.tube(wood, 0.12, 0.27, 2.97, [0, 1.1, 0]);
+    m.link(wood, 0.13, [0, 0.9, 0], [-0.78, 2.04, 0]);
+    m.rock('#278d51', [1.46, 1.2, 1.36], [0.18, 2.55, 0]);
+    m.rock('#69b943', [1, 0.86, 1.19], [-0.85, 2.26, 0.04]);
+    m.rock('#93c849', [0.97, 0.99, 1.12], [0.27, 2.94, -0.21]);
+  }
+  return m;
+}
 
-    const firstCenterIndex = positions.length / 3;
-    positions.push(slices[0].x || 0, slices[0].y || 0, slices[0].z);
-    for (let i = 0; i < radialSegments; i++) {
-      const a = i;
-      const b = (i + 1) % radialSegments;
-      indices.push(firstCenterIndex, b, a);
-    }
-
-    const last = slices.length - 1;
-    const lastStart = last * ringSize;
-    const lastCenterIndex = positions.length / 3;
-    positions.push(slices[last].x || 0, slices[last].y || 0, slices[last].z);
-    for (let i = 0; i < radialSegments; i++) {
-      const a = lastStart + i;
-      const b = lastStart + ((i + 1) % radialSegments);
-      indices.push(lastCenterIndex, a, b);
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-    return geo;
-  };
-
-  const addLink = (start, end, radius, material, radialSegments = 6) => {
-    const a = new THREE.Vector3(...start);
-    const b = new THREE.Vector3(...end);
-    const delta = new THREE.Vector3().subVectors(b, a);
-    const len = delta.length();
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, radialSegments), material);
-    mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
-    g.add(mesh);
-    return mesh;
-  };
-
-  const addSidePanel = (x, y, z, width, height, thickness = 0.016, material = sideGlassMat) =>
-    addMesh(new THREE.Mesh(new THREE.BoxGeometry(thickness, height, width), material), x, y, z);
-
-  const fuselage = new THREE.Mesh(createLoftGeometry([
-    { z: -1.04, w: 0.46, h: 0.36, y: 0.14 },
-    { z: -0.74, w: 0.84, h: 0.74, y: 0.1 },
-    { z: -0.12, w: 1.18, h: 1.04, y: 0.06 },
-    { z: 0.52, w: 1.36, h: 1.18, y: 0.05 },
-    { z: 1.04, w: 1.42, h: 1.24, y: 0.06 },
-    { z: 1.42, w: 1.24, h: 1.16, y: 0.04 },
-    { z: 1.76, w: 0.96, h: 0.98, y: 0.02 },
-    { z: 2.02, w: 0.6, h: 0.7, y: -0.01 },
-    { z: 2.18, w: 0.22, h: 0.24, y: -0.02 },
-  ], 12), redMat);
-  g.add(fuselage);
-
-  const underside = new THREE.Mesh(createLoftGeometry([
-    { z: 0.08, w: 0.54, h: 0.1, y: -0.48 },
-    { z: 0.6, w: 0.8, h: 0.18, y: -0.54 },
-    { z: 1.1, w: 0.74, h: 0.18, y: -0.5 },
-    { z: 1.5, w: 0.34, h: 0.08, y: -0.36 },
-  ], 8), whiteMat);
-  g.add(underside);
-
-  const canopy = new THREE.Mesh(createLoftGeometry([
-    { z: 0.0, w: 0.46, h: 0.1, y: 0.5 },
-    { z: 0.34, w: 0.84, h: 0.24, y: 0.6 },
-    { z: 0.74, w: 0.94, h: 0.34, y: 0.68 },
-    { z: 1.08, w: 0.9, h: 0.34, y: 0.66 },
-    { z: 1.34, w: 0.58, h: 0.12, y: 0.52 },
-  ], 10), whiteMat);
-  g.add(canopy);
-
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.03), frontGlassMat), 0, 0.28, 1.98, -0.18, 0, 0);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.44, 0.24), frontGlassMat), -0.58, 0.23, 1.66, -0.08, -0.12, 0);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.44, 0.24), frontGlassMat), 0.58, 0.23, 1.66, -0.08, 0.12, 0);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.4, 0.05), redDarkMat), 0, 0.23, 1.9, -0.14, 0, 0);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.34, 0.05), redDarkMat), -0.3, 0.22, 1.78, -0.08, -0.24, -0.34);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.34, 0.05), redDarkMat), 0.3, 0.22, 1.78, -0.08, 0.24, 0.34);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.04, 0.18), redDarkMat), 0, 0.54, 1.22, -0.03, 0, 0);
-
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.36, 0.34), sideGlassMat), -0.63, 0.15, 0.92, 0, 0, -0.12);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.36, 0.34), sideGlassMat), 0.63, 0.15, 0.92, 0, 0, 0.12);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.26, 0.18), sideGlassMat), -0.63, 0.15, 0.48);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.26, 0.18), sideGlassMat), 0.63, 0.15, 0.48);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.26, 0.18), sideGlassMat), -0.61, 0.15, 0.12);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.26, 0.18), sideGlassMat), 0.61, 0.15, 0.12);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.26, 0.18), sideGlassMat), -0.57, 0.15, -0.22);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.26, 0.18), sideGlassMat), 0.57, 0.15, -0.22);
-
-  addMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.24, 8), whiteMat), -0.24, 0.56, -0.12, Math.PI / 2, 0, 0);
-  addMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.24, 8), whiteMat), 0.24, 0.56, -0.12, Math.PI / 2, 0, 0);
-  addMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 8), trimMat), -0.24, 0.56, -0.25, Math.PI / 2, 0, 0);
-  addMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 8), trimMat), 0.24, 0.56, -0.25, Math.PI / 2, 0, 0);
-
-  const tailRoot = new THREE.Mesh(createLoftGeometry([
-    { z: -1.18, w: 0.38, h: 0.26, y: 0.16 },
-    { z: -0.94, w: 0.54, h: 0.36, y: 0.14 },
-  ], 8), redDarkMat);
-  g.add(tailRoot);
-  const tailBoom = new THREE.Mesh(createLoftGeometry([
-    { z: -3.5, w: 0.08, h: 0.08, y: 0.26 },
-    { z: -3.02, w: 0.11, h: 0.1, y: 0.24 },
-    { z: -2.42, w: 0.16, h: 0.13, y: 0.22 },
-    { z: -1.82, w: 0.24, h: 0.18, y: 0.19 },
-    { z: -1.18, w: 0.38, h: 0.26, y: 0.16 },
-  ], 8), redMat);
-  g.add(tailBoom);
-  const tailBand = new THREE.Mesh(createLoftGeometry([
-    { z: -2.0, w: 0.18, h: 0.14, y: 0.2 },
-    { z: -1.68, w: 0.28, h: 0.22, y: 0.18 },
-    { z: -1.3, w: 0.42, h: 0.28, y: 0.16 },
-  ], 8), whiteMat);
-  g.add(tailBand);
-
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.04, 0.12), redMat), 0, 0.3, -3.06, 0, 0.02, 0);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.13), whiteMat), -0.31, 0.3, -3.06, 0, 0.02, 0);
-  addMesh(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.13), whiteMat), 0.31, 0.3, -3.06, 0, 0.02, 0);
-
-  const rotor = new THREE.Group();
-  rotor.position.set(0, 1.06, 0.38);
-  g.add(rotor);
-  const rotorBlades = [];
-  const bladeGeo = new THREE.BoxGeometry(4.18, 0.04, 0.12);
+function tower(m) {
+  m.tube('#65717b', 1.44, 1.88, 1.3, [0, 0.05, 0], 10);
   for (let i = 0; i < 4; i++) {
-    const arm = new THREE.Group();
-    arm.rotation.y = i * Math.PI * 0.5;
-    const blade = new THREE.Mesh(bladeGeo, darkMat);
-    blade.position.x = 2.09;
-    arm.add(blade);
-    rotor.add(arm);
-    rotorBlades.push(blade);
+    m.tube(i % 2 ? red : cream, 1.29 - i * 0.14, 1.43 - i * 0.14, 1.4, [0, 1.39 + i * 1.4, 0], 10);
   }
-
-  addMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.28, 8), darkMat), 0, 0.9, 0.38);
-  addMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 8), darkMat), 0, 1.03, 0.38);
-  addMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.07, 8), redDarkMat), 0, 1.1, 0.38);
-
-  const tailRotor = new THREE.Group();
-  tailRotor.position.set(0, 0.54, -3.62);
-  const tBlade1 = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.34, 0.05), darkMat);
-  const tBlade2 = tBlade1.clone();
-  tBlade2.rotation.x = Math.PI / 2;
-  const tBlade3 = tBlade1.clone();
-  tBlade3.rotation.z = Math.PI / 4;
-  const tBlade4 = tBlade1.clone();
-  tBlade4.rotation.z = -Math.PI / 4;
-  tailRotor.add(tBlade1, tBlade2, tBlade3, tBlade4);
-  g.add(tailRotor);
-
-  for (const x of [-0.64, 0.64]) {
-    addLink([x, -0.84, -0.68], [x, -0.84, 1.16], 0.044, darkMat, 8);
-    addLink([x, -0.84, 1.16], [x * 0.9, -0.78, 1.54], 0.044, darkMat, 8);
-    addLink([x * 0.9, -0.78, 1.54], [x * 0.82, -0.76, 1.7], 0.044, darkMat, 8);
-    addLink([x, -0.84, -0.68], [x * 0.94, -0.81, -0.9], 0.044, darkMat, 8);
-    addLink([x * 0.94, -0.81, -0.9], [x * 0.86, -0.8, -1.0], 0.044, darkMat, 8);
-
-    addLink([x * 0.48, -0.24, 0.88], [x, -0.8, 0.88], 0.038, darkMat, 8);
-    addLink([x * 0.4, -0.26, -0.02], [x, -0.81, -0.02], 0.038, darkMat, 8);
+  m.tube(ink, 1.4, 1.13, 0.34, [0, 6.37, 0], 10);
+  m.tube('#ffcd52', 0.86, 0.86, 1.01, [0, 7.04, 0], 10);
+  m.tube(red, 0.09, 1.18, 0.86, [0, 7.97, 0], 10);
+  m.tube(ink, 0.06, 0.07, 0.46, [0, 8.4, 0]);
+  for (let i = 0; i < 6; i++) {
+    const a = TAU * i / 6;
+    m.tube(ink, 0.055, 0.055, 1.08, [Math.sin(a) * 0.86, 7.05, Math.cos(a) * 0.86], 5);
   }
-
-  addLink([-0.28, -0.5, 0.88], [0.28, -0.5, 0.88], 0.034, darkMat, 8);
-  addLink([-0.24, -0.52, -0.02], [0.24, -0.52, -0.02], 0.034, darkMat, 8);
-
-  return {
-    group: g,
-    rotor,
-    tailRotor,
-    rotorBlades,
-  };
+  m.box(ink, [0.72, 1.64, 0.24], [0, 0.82, 1.39]);
 }
 
-export function createCylinderMarker(color, radius, height) {
-  return new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 12), new THREE.MeshStandardMaterial({ color }));
+// Low hipped roof, shaded porch and a compact footprint.
+function cottage(m, { width: w, depth: d, height }, wall, roof) {
+  const x = w / 2 + 0.28, z = d / 2 + 0.28;
+  const corners = [[x, 2.1, z], [x, 2.1, -z], [-x, 2.1, -z], [-x, 2.1, z]];
+  m.box('#775a44', [w, 0.78, d], [0, -0.12, 0]);
+  m.box(wall, [w, 1.92, d - 0.55], [0, 1.16, -0.275]);
+  m.box(cream, [2 * x, 0.13, 2 * z], [0, 2.04, 0]);
+  for (let i = 0; i < 4; i++) m.face(roof, corners[i], corners[(i + 1) % 4], [0, height, 0]);
+  for (const side of [-1, 1]) {
+    m.box('#895639', [0.13, 2, 0.13], [side * 1.36, 1.02, d / 2]);
+    m.box(ink, [0.1, 0.74, 1.18], [side * w / 2, 1.21, -0.3]);
+    m.box(cream, [0.23, 0.11, 1.35], [side * w / 2, 0.84, -0.3]);
+  }
+  m.box(ink, [0.78, 1.65, 0.09], [-0.63, 1.08, d / 2 - 0.55]);
+  m.box('#28778c', [0.82, 0.72, 0.09], [0.64, 1.23, d / 2 - 0.55]);
+  m.box(cream, [w, 0.18, 0.84], [0, 0.22, d / 2 - 0.19]);
 }
 
-export function createCrate(size = 1) {
-  const g = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#a97634', roughness: 0.92 });
-  const plankMat = new THREE.MeshStandardMaterial({ color: '#875823', roughness: 0.95 });
-  const edgeMat = new THREE.MeshStandardMaterial({ color: '#6f4218', roughness: 0.96 });
-
-  const base = new THREE.Mesh(new THREE.BoxGeometry(1.8 * size, 1.35 * size, 1.8 * size), woodMat);
-  base.position.y = 0.68 * size;
-  g.add(base);
-
-  const slatTopA = new THREE.Mesh(new THREE.BoxGeometry(1.55 * size, 0.08 * size, 0.22 * size), plankMat);
-  slatTopA.position.set(0, 1.36 * size, -0.44 * size);
-  const slatTopB = slatTopA.clone();
-  slatTopB.position.z = 0.44 * size;
-  g.add(slatTopA, slatTopB);
-
-  const sideBandGeo = new THREE.BoxGeometry(0.14 * size, 0.94 * size, 0.14 * size);
-  for (const sx of [-0.82, 0.82]) {
-    for (const sz of [-0.82, 0.82]) {
-      const band = new THREE.Mesh(sideBandGeo, edgeMat);
-      band.position.set(sx * size, 0.7 * size, sz * size);
-      g.add(band);
+// A two-storey waterfront lodge with a recessed balcony, roof terrace
+// and a shaded stairwell. The railing stays inside the collision footprint.
+function lodge(m, { width: w, depth: d, height }, wall, roof) {
+  const front = d / 2;
+  m.box('#7e6559', [w, 0.8, d], [0, -0.16, 0]);
+  m.box(cream, [w, 2.55, d], [0, 1.36, 0]);
+  m.box(wall, [w, 2.45, d - 0.8], [0, 3.85, -0.4]);
+  for (const y of [2.63, 5.11]) {
+    m.box(roof, [w + 0.34, 0.22, d + 0.3], [0, y, 0]);
+    for (const s of [-1, 1]) {
+      for (const x of [-1.67, 0, 1.67]) {
+        const z = s * front - (s > 0 && y > 4 ? 0.8 : 0);
+        const door = !x && s > 0;
+        m.box(ink, [1.08, door ? 2.01 : 1.06, 0.11], [x, y - (door ? 1.39 : 1), z]);
+        m.box('#61afbc', [0.9, 0.33, 0.13], [x, y - 0.72, z]);
+        if (!door) m.box(cream, [1.25, 0.12, 0.19], [x, y - 1.55, z]);
+      }
+      m.box(ink, [0.13, 1, 1.84], [s * w / 2, y - 1.04, -0.29]);
+      m.box(cream, [0.15, 1.08, 0.12], [s * w / 2, y - 1.04, -0.29]);
     }
   }
-
-  return g;
-}
-
-export function createHelipadMarker(radius = 3, isBase = false) {
-  const g = new THREE.Group();
-  const padMat = new THREE.MeshStandardMaterial({ color: isBase ? '#ffffff' : '#e7f3ff', roughness: 0.9, metalness: 0.02 });
-  const ringMat = new THREE.MeshStandardMaterial({ color: '#2a3038', roughness: 0.85 });
-
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.26, 28), padMat);
-  base.position.y = 0.13;
-  const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.66, radius * 0.86, 28), ringMat);
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.27;
-
-  const legL = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.18, 0.08, radius * 0.78), ringMat);
-  const legR = legL.clone();
-  legL.position.set(-radius * 0.22, 0.3, 0);
-  legR.position.set(radius * 0.22, 0.3, 0);
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.44, 0.08, radius * 0.14), ringMat);
-  bar.position.set(0, 0.3, 0);
-
-  g.add(base, ring, legL, legR, bar);
-  return g;
-}
-
-export function createTree(kind = 'pine', scale = 1) {
-  const g = new THREE.Group();
-  const bend = new THREE.Group();
-  g.add(bend);
-  g.userData.bendNode = bend;
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6f4a2a', roughness: 0.95 });
-  const leafMatA = new THREE.MeshStandardMaterial({ color: '#2e5e2d', roughness: 0.9 });
-  const leafMatB = new THREE.MeshStandardMaterial({ color: '#84b63f', roughness: 0.88 });
-
-  if (kind === 'broad') {
-    const trunkH = 1.35 * scale;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.13 * scale, 0.18 * scale, trunkH, 8), trunkMat);
-    trunk.position.y = trunkH * 0.5;
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.9 * scale, 10, 8), leafMatA);
-    canopy.position.set(0, trunkH + 0.72 * scale, 0);
-    const canopy2 = new THREE.Mesh(new THREE.SphereGeometry(0.62 * scale, 9, 7), leafMatB);
-    canopy2.position.set(0.45 * scale, trunkH + 0.56 * scale, 0.12 * scale);
-    const canopy3 = canopy2.clone();
-    canopy3.position.set(-0.42 * scale, trunkH + 0.62 * scale, -0.1 * scale);
-    bend.add(trunk, canopy, canopy2, canopy3);
-    return g;
+  m.box(cream, [w, 0.13, 0.13], [0, 3.58, front]);
+  for (let i = -4; i <= 4; i++) {
+    const pillar = Math.abs(i) === 4;
+    m.box(cream, [0.13, pillar ? 2.38 : 0.82, 0.13], [i * 0.62, pillar ? 3.84 : 3.13, front]);
   }
-
-  const trunkH = 1.9 * scale;
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * scale, 0.16 * scale, trunkH, 8), trunkMat);
-  trunk.position.y = trunkH * 0.5;
-  const coneA = new THREE.Mesh(new THREE.ConeGeometry(0.6 * scale, 1.35 * scale, 8), leafMatA);
-  coneA.position.y = trunkH + 0.5 * scale;
-  const coneB = new THREE.Mesh(new THREE.ConeGeometry(0.5 * scale, 1.15 * scale, 8), leafMatB);
-  coneB.position.y = trunkH + 1.08 * scale;
-  const coneC = new THREE.Mesh(new THREE.ConeGeometry(0.38 * scale, 0.95 * scale, 8), leafMatA);
-  coneC.position.y = trunkH + 1.58 * scale;
-  bend.add(trunk, coneA, coneB, coneC);
-  return g;
+  m.box('#efdcb1', [w - 0.27, 0.08, d - 0.29], [0, 5.22, 0]);
+  m.box(wall, [2.11, 0.77, 1.58], [1.14, 5.61, -0.86]);
+  m.box(roof, [2.38, 0.17, 1.82], [1.14, height - 0.085, -0.86]);
+  for (const s of [-1, 1]) {
+    m.box(cream, [w, 0.37, 0.16], [0, 5.38, s * (front - 0.08)]);
+    m.box(cream, [0.17, 0.37, d], [s * (w / 2 - 0.085), 5.38, 0]);
+  }
 }
 
-export function createBuilding(def = {}) {
-  const g = new THREE.Group();
-  const widthBlocks = def.widthBlocks || 3;
-  const width = def.width || (1.55 * widthBlocks + 0.7);
-  const depth = def.depth || 2.9;
-  const bodyHeight = def.bodyHeight || 2.8;
-  const roofHeight = def.roofHeight || 0.9;
-  const hasDoor = def.hasDoor !== false;
-  const doorOffset = def.doorOffset || 0;
-  const windowCols = Math.max(2, def.windowCols || widthBlocks);
-
-  const wallMat = new THREE.MeshStandardMaterial({ color: '#d8d8d8', roughness: 0.92 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: '#2f2f34', roughness: 0.85 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: '#c04234', roughness: 0.88 });
-  const roofDarkMat = new THREE.MeshStandardMaterial({ color: '#8e2c22', roughness: 0.9 });
-  const doorMat = new THREE.MeshStandardMaterial({ color: '#4f3b2a', roughness: 0.9 });
-  const windowMat = new THREE.MeshStandardMaterial({ color: '#191f2c', roughness: 0.5, metalness: 0.1 });
-
-  const body = new THREE.Mesh(new THREE.BoxGeometry(width, bodyHeight, depth), wallMat);
-  body.position.y = bodyHeight * 0.5;
-  g.add(body);
-
-  const roofHalfW = width * 0.58;
-  const roofDepth = depth + 0.52;
-  const roofShape = new THREE.Shape();
-  roofShape.moveTo(-roofHalfW, 0);
-  roofShape.lineTo(0, roofHeight);
-  roofShape.lineTo(roofHalfW, 0);
-  roofShape.closePath();
-  const roofGeo = new THREE.ExtrudeGeometry(roofShape, {
-    depth: roofDepth,
-    steps: 1,
-    bevelEnabled: false,
-  });
-  roofGeo.translate(0, bodyHeight + 0.02, -roofDepth * 0.5);
-  const roof = new THREE.Mesh(roofGeo, roofMat);
-  const ridge = new THREE.Mesh(new THREE.BoxGeometry(width * 0.08, 0.08, roofDepth + 0.02), roofDarkMat);
-  ridge.position.set(0, bodyHeight + roofHeight + 0.02, 0);
-  g.add(roof, ridge);
-
-  const sideZ = depth * 0.5 + 0.04;
-  const sideX = width * 0.5 + 0.04;
-  const windowY = [bodyHeight * 0.36, bodyHeight * 0.72];
-  const frontSpan = Math.max(0.6, width * 0.78);
-  const sideSpan = Math.max(0.38, depth * 0.54);
-  const buildSlots = (count, span) => {
-    if (count <= 1) return [0];
-    const slots = [];
-    for (let i = 0; i < count; i++) {
-      const t = count === 1 ? 0.5 : i / (count - 1);
-      slots.push(-span * 0.5 + t * span);
+export function createBuilding(b) {
+  const m = new Model();
+  if (b.kind === 'tower') {
+    tower(m);
+    return m.mesh();
+  }
+  const hangar = b.kind === 'hangar';
+  const wall = hangar ? '#d7e2dc' : [cream, '#f2c36b', '#abe1dc', '#ffdcaa'][b.style];
+  const roof = hangar ? '#277288' : ['#ec5940', '#13737b', '#da4223', '#ef7730'][b.style];
+  if (b.kind === 'cottage' || b.kind === 'lodge') {
+    const build = b.kind === 'cottage' ? cottage : lodge;
+    build(m, b, wall, roof);
+    return m.mesh();
+  }
+  const { width: w, depth: d } = b;
+  const y = b.height - 1.25;
+  m.box('#736357', [w + 0.06, 0.79, d + 0.06], [0, -0.19, 0]);
+  m.box(wall, [w, y, d], [0, y * 0.5, 0]);
+  for (const s of [-1, 1]) {
+    const end = s * d / 2;
+    m.face(wall, [-w / 2, y, end], [w / 2, y, end], [0, y + 1.11, end]);
+    const pitch = Math.atan2(1.32, 0.5 * w + 0.36);
+    m.box(roof, [Math.hypot(w * 0.5 + 0.4, 1.32), 0.2, d + 0.75],
+      [s * (w / 4 + 0.17), y + 0.45, 0], [0, 0, -s * pitch]);
+    m.box(cream, [0.18, 0.22, d + 0.72], [s * (w / 2 + 0.34), y - 0.23, 0]);
+    for (const z of [-0.83, 0.83]) {
+      m.box(ink, [0.12, 0.83, 0.86], [s * w / 2, 1.5, z]);
+      m.box('#6cb5be', [0.14, 0.24, 0.7], [s * w / 2, 1.71, z]);
+      m.box(cream, [0.23, 0.1, 1], [s * w / 2, 1.04, z]);
     }
-    return slots;
-  };
-
-  let frontSlots = buildSlots(windowCols, frontSpan);
-  if (windowCols === 2) frontSlots = [-frontSpan * 0.32, frontSpan * 0.32];
-  const backSlots = [...frontSlots];
-  const sideCols = depth >= 2.8 ? 2 : 1;
-  const sideSlots = sideCols === 1 ? [0] : buildSlots(2, sideSpan);
-
-  const addFrontWindow = (x, y, zDir = 1) => {
-    const winW = Math.max(0.36, Math.min(0.62, width / (windowCols + 2)));
-    const w = new THREE.Mesh(new THREE.BoxGeometry(winW, 0.36, 0.1), windowMat);
-    w.position.set(x, y, zDir * sideZ);
-    g.add(w);
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.08, 0.44, 0.03), trimMat);
-    trim.position.set(x, y, zDir * (sideZ + 0.025));
-    g.add(trim);
-  };
-
-  const addSideWindow = (xDir, y, z) => {
-    const winW = Math.max(0.28, Math.min(0.46, depth / 4.8));
-    const w = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.36, winW), windowMat);
-    w.position.set(xDir * sideX, y, z);
-    g.add(w);
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.44, winW + 0.08), trimMat);
-    trim.position.set(xDir * (sideX + 0.025), y, z);
-    g.add(trim);
-  };
-
-  const doorWidth = 0.56;
-  const doorHeight = 1.02;
-  if (hasDoor) {
-    const maxDoorX = Math.max(0, frontSpan * 0.5 - doorWidth * 0.7);
-    const dx = Math.max(-maxDoorX, Math.min(maxDoorX, doorOffset));
-    const door = new THREE.Mesh(new THREE.BoxGeometry(doorWidth, doorHeight, 0.1), doorMat);
-    door.position.set(dx, doorHeight * 0.5, sideZ + 0.01);
-    g.add(door);
-    frontSlots = frontSlots.filter((x) => Math.abs(x - dx) > doorWidth * 0.95);
-  }
-
-  for (const y of windowY) {
-    for (const x of frontSlots) addFrontWindow(x, y, 1);
-    for (const x of backSlots) addFrontWindow(x, y, -1);
-    for (const z of sideSlots) {
-      addSideWindow(1, y, z);
-      addSideWindow(-1, y, z);
+    for (const x of [-w * 0.3, w * 0.3]) {
+      if (hangar && s > 0) continue;
+      m.box(ink, [0.84, 0.91, 0.14], [x, 1.44, end]);
+      m.box('#6cb5be', [0.7, 0.32, 0.15], [x, 1.66, end]);
+      m.box(cream, [1, 0.1, 0.28], [x, 0.96, end]);
     }
   }
-
-  return g;
+  m.box(roof, [0.22, 0.21, d + 0.83], [0, b.height - 0.1, 0]);
+  if (hangar) {
+    m.box(ink, [w * 0.8, y * 0.87, 0.14], [0, y * 0.42, d / 2]);
+    for (const s of [-1, 1]) m.box(red, [0.84, y * 0.86, 0.14], [s * w * 0.37, y * 0.43, d / 2 + 0.08]);
+    m.box(cream, [1.57, 1.09, 0.14], [0, y + 0.11, d / 2]);
+    m.box(red, [0.8, 0.26, 0.16], [0, y + 0.11, d / 2]);
+    m.box(red, [0.26, 0.8, 0.17], [0, y + 0.11, d / 2]);
+  } else {
+    m.box('#754636', [0.88, 1.86, 0.18], [0, 0.93, d / 2]);
+    m.box(cream, [1.2, 0.21, 0.54], [0, 0.11, d / 2 + 0.19]);
+    m.box('#ffb746', [1.52, 0.15, 0.7], [0, 2.02, d / 2 + 0.22], [0.22, 0, 0]);
+    m.box('#aa5b3e', [0.56, 1.35, 0.55], [-w / 4, y + 0.7, -0.76]);
+  }
+  return m.mesh();
 }
 
-export function createRefugee(type = 'man') {
-  const g = new THREE.Group();
-  const skinMat = new THREE.MeshStandardMaterial({ color: '#f2c59d', roughness: 0.85 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: type === 'woman' ? '#5f3425' : '#2d2a28', roughness: 0.9 });
-  const topMat = new THREE.MeshStandardMaterial({ color: type === 'woman' ? '#d85f7a' : '#4f8fcf', roughness: 0.88 });
-  const legMat = new THREE.MeshStandardMaterial({ color: '#2c3340', roughness: 0.92 });
-
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.25), topMat);
-  torso.position.y = 0.68;
-  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.23), topMat);
-  pelvis.position.y = 0.36;
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8), skinMat);
-  head.position.y = 1.09;
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(type === 'woman' ? 0.2 : 0.18, 10, 8), hairMat);
-  hair.position.y = type === 'woman' ? 1.13 : 1.14;
-  hair.scale.set(1, type === 'woman' ? 0.78 : 0.62, 1);
-
-  const armGeo = new THREE.BoxGeometry(0.1, 0.45, 0.1);
-  const armL = new THREE.Mesh(armGeo, skinMat);
-  const armR = armL.clone();
-  armL.position.set(0, -0.22, 0);
-  armR.position.set(0, -0.22, 0);
-  const armLPivot = new THREE.Group();
-  const armRPivot = new THREE.Group();
-  armLPivot.position.set(-0.31, 0.88, 0);
-  armRPivot.position.set(0.31, 0.88, 0);
-  armLPivot.add(armL);
-  armRPivot.add(armR);
-
-  const legGeo = new THREE.BoxGeometry(0.12, 0.46, 0.12);
-  const legL = new THREE.Mesh(legGeo, legMat);
-  const legR = legL.clone();
-  legL.position.set(-0.11, 0.12, 0);
-  legR.position.set(0.11, 0.12, 0);
-
-  const footGeo = new THREE.BoxGeometry(0.13, 0.06, 0.2);
-  const footL = new THREE.Mesh(footGeo, legMat);
-  const footR = footL.clone();
-  footL.position.set(-0.11, -0.12, 0.03);
-  footR.position.set(0.11, -0.12, 0.03);
-
-  g.add(torso, pelvis, head, hair, armLPivot, armRPivot, legL, legR, footL, footR);
-  g.userData.armLPivot = armLPivot;
-  g.userData.armRPivot = armRPivot;
-  return g;
+export function createPerson(style) {
+  const m = new Model();
+  const skin = ['#ffc898', '#aa6342', '#e59762', '#864933'][style % 4];
+  const shirt = ['#198bc5', '#cb3759', '#eea823', '#41b5bd'][style % 4];
+  m.box(shirt, [0.56, 0.63, 0.35], [0, 0.91, 0]);
+  m.rock(skin, [0.31, 0.346, 0.29], [0, 1.51, 0]);
+  m.rock(style % 3 ? '#412d2a' : '#95572f', [0.338, 0.2, 0.31], [0, 1.69, -0.044]);
+  if (style >= 4) m.box(gold, [0.58, 0.093, 0.5], [0, 1.72, 0.11]);
+  const arms = [];
+  for (const s of [-1, 1]) {
+    m.box(ink, [0.21, 0.59, 0.26], [s * 0.145, 0.39, 0]);
+    m.box('#312f38', [0.23, 0.16, 0.36], [s * 0.145, 0.08, 0.04]);
+    m.box('#ff5721', [0.21, 0.48, 0.43], [s * 0.172, 0.99, 0]);
+    m.box(cream, [0.2, 0.084, 0.46], [s * 0.172, 1.06, 0]);
+    m.box(ink, [0.059, 0.072, 0.06], [s * 0.104, 1.51, 0.247]);
+    const arm = new Model();
+    arm.link(shirt, 0.123, [0, 0, 0], [0, -0.28, 0]);
+    arm.link(skin, 0.093, [0, -0.26, 0], [0, -0.57, 0.1]);
+    arm.rock(skin, [0.11, 0.13, 0.11], [0, -0.62, 0.1]);
+    const joint = arm.mesh();
+    joint.position.set(s * 0.34, 1.13, 0);
+    arms.push(joint);
+  }
+  const body = m.mesh();
+  body.add(...arms);
+  return { body, arms };
 }

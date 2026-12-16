@@ -1,0 +1,499 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright-core';
+import { replayTouchFlight } from './touch-replay.js';
+
+const browser = await chromium.launch({
+  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
+  args: ['--enable-unsafe-swiftshader'],
+});
+const images = '.playtest/screens';
+await mkdir(images, { recursive: true });
+const errors = [];
+
+async function openPage(touch = false) {
+  const page = await browser.newPage({
+    viewport: touch ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    hasTouch: touch, reducedMotion: 'reduce',
+  });
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  // Serve only local files. Substitute a controllable frame clock at the
+  // browser boundary. Production code never exposes a test API.
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    const file = url.pathname.slice(1) || 'index.html';
+    if (url.origin !== 'http://cyclone.test' || !/^(index\.html|(?:styles|src|test|vendor)\/[A-Za-z0-9_./-]+)$/.test(file)) {
+      errors.push(url.href);
+      return route.abort();
+    }
+    if (file === 'src/systems/GameLoop.js') {
+      return route.fulfill({ contentType: 'text/javascript', body: `
+        export function startLoop(update, render) {
+          window.tick = (n = 1) => { while (n-- > 0) update(); };
+          window.draw = () => render(1/30);
+        }` });
+    }
+    if (file === 'src/main.js') {
+      const source = await readFile(file, 'utf8');
+      return route.fulfill({ contentType: 'text/javascript', body: source + `
+        import { pilotKey } from '../test/pilot.js';
+        window.qa = { pilotKey, audio, get map() { return hud.map; }, get state() { return state; }, get mode() { return mode; },
+          get renderer() { return renderer; }, get scene() { return scene; } };
+      ` });
+    }
+    return route.fulfill({ path: file });
+  });
+  await page.goto('http://cyclone.test/');
+  await page.evaluate(() => document.fonts.ready);
+  assert.deepEqual(errors, []);
+  assert.ok(await page.locator('#start-btn').isEnabled());
+  return page;
+}
+
+async function shot(page, name) {
+  await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    window.draw();
+  });
+  await page.screenshot({ path: images + '/' + name + '.png' });
+}
+
+async function key(page, code, ticks = 1) {
+  await page.keyboard.down(code);
+  await page.evaluate(n => tick(n), ticks);
+  await page.keyboard.up(code);
+  await page.evaluate(() => { tick(); draw(); });
+}
+
+async function checkLayout(page, selector) {
+  const problems = await page.evaluate(selector => {
+    const elements = Array.from(document.querySelectorAll(selector)).filter(e => e.offsetWidth);
+    const issues = [];
+    for (const el of elements) {
+      const a = el.getBoundingClientRect();
+      if (a.left < -1 || a.right > innerWidth + 1 || a.top < -1 || a.bottom > innerHeight + 1) issues.push(el.id + ' outside screen');
+      for (const other of elements.slice(elements.indexOf(el) + 1)) {
+        const b = other.getBoundingClientRect();
+        if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) issues.push(el.id + ' overlaps ' + other.id);
+      }
+    }
+    return issues;
+  }, selector);
+  assert.deepEqual(problems, []);
+}
+
+async function checkRotor(page, fast = false) {
+  const { rms, peak, rate } = await page.evaluate(async () => {
+    const { ctx, heli } = qa.audio;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 16384;
+    heli.master.connect(analyser);
+    const data = new Float32Array(analyser.fftSize);
+    await new Promise(resolve => setTimeout(resolve, 700));
+    analyser.getFloatTimeDomainData(data);
+    heli.master.disconnect(analyser);
+    return {
+      rms: Math.sqrt(data.reduce((sum, x) => sum + x * x, 0) / data.length),
+      peak: data.reduce((max, x) => Math.max(max, Math.abs(x)), 0),
+      rate: heli.source.playbackRate.value,
+    };
+  });
+  console.log(fast ? 'Cruise' : 'Hover', Math.round(20 * Math.log10(rms)), 'dBFS, peak', peak, 'rate', rate);
+  assert.ok(rms > 0.035 && peak < 0.9);
+  assert.ok(fast ? rate > 2.2 : Math.abs(rate - 1) < 0.02);
+}
+
+async function checkMap(page) {
+  const box = await page.locator('#radar').boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await key(page, 'm');
+  assert.equal(await page.evaluate(() => qa.mode), 'play');
+  assert.equal(await page.locator('#chart, #waypoint, #destination, [data-key=KeyE]').count(), 0);
+  assert.ok(await page.evaluate(() => {
+    const { world } = qa.state;
+    const names = qa.map.labels.map(label => label.name);
+    const canvas = document.querySelector('#minimap-canvas');
+    const image = canvas.toDataURL();
+    // If anything secret were drawn, taking it away would change pixels.
+    const empty = { ...world, crates: [], refugees: [], helipads: [] };
+    const testMap = new qa.map.constructor(empty);
+    testMap.draw(canvas, { ...qa.state, world: empty }, qa.renderer.view.north);
+    return image === canvas.toDataURL() && world.islands.every(p => names.includes(p.name));
+  }));
+}
+
+// Fly from west to north or south. Face the camera down the tail in
+// both views and measure the actual model, independent of Euler signs.
+async function checkBank(page, right) {
+  if (!right) await key(page, 'v');
+  await key(page, 'r', 182);
+  await key(page, 'w', 8);
+  await key(page, 'w', 8);
+  const turn = right ? 'd' : 'ArrowLeft';
+  await page.keyboard.down(turn);
+  await page.evaluate(() => { tick(52); draw(); });
+  await shot(page, right ? 'bank-right' : 'bank-left');
+  const skids = await page.evaluate(() => {
+    const { camera } = qa.renderer;
+    const { body } = qa.scene.aircraft;
+    const at = x => body.localToWorld(body.position.clone().set(x, -0.96, 0));
+    const left = at(1), right = at(-1);
+    const heightDelta = left.y - right.y;
+    left.project(camera);
+    right.project(camera);
+    return { heightDelta, screenDelta: left.y - right.y, facingAway: right.x > left.x };
+  });
+  console.log(turn, 'left minus right skid height in meters', skids.heightDelta);
+  assert.ok(skids.facingAway);
+  const inside = right ? 1 : -1;
+  assert.ok(inside * skids.heightDelta > 0.25 && inside * skids.screenDelta > 0,
+    'The inside skid should be lower in both world and camera space');
+  await page.keyboard.up(turn);
+  await key(page, 'Space', 55);
+  assert.ok(await page.evaluate(() => Math.abs(qa.scene.aircraft.body.rotation.z) < 0.001));
+}
+
+async function checkNoPickupRings(page) {
+  const rings = await page.evaluate(() => {
+    let count = 0;
+    qa.scene.root.traverse(mesh => {
+      if (mesh.geometry?.type === 'RingGeometry') count++;
+    });
+    return count;
+  });
+  assert.equal(rings, 0, 'No marker meshes around the pilot or rescue sites');
+}
+
+async function checkCanceledLift(page) {
+  // Cancel an oblique pickup at minimum clearance just after attachment.
+  const passed = await page.evaluate(async () => {
+    const { CONFIG } = await import('/src/config.js');
+    const { surfaceAt } = await import('/src/world/Surface.js');
+    const { world, heli, rope } = qa.state;
+    const { cable, hook } = qa.scene;
+    for (const site of [world.crates[0], world.refugees[0]]) {
+      const radius = site.kind === 'crate' ? CONFIG.rope.crateRadius : CONFIG.rope.personRadius;
+      Object.assign(heli, { x: site.x + radius - 0.08, z: site.z, heading: 0,
+        alt: site.y + CONFIG.clearance + CONFIG.rope.minHeight, level: 0, speed: 0, vertical: 0 });
+      for (let i = 0; i < 45 && rope.phase !== 'haul'; i++) tick();
+      draw();
+      if (rope.phase !== 'haul' || !hook.visible) return false;
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
+      tick();
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
+      if (rope.phase !== 'retract') return false;
+      for (let i = 0; i < 40 && rope.phase === 'retract'; i++) {
+        draw();
+        if (hook.position.y < surfaceAt(world, hook.position).y + 0.125) return false;
+        tick();
+      }
+      draw();
+      if (site.saved || hook.visible || cable.visible) return false;
+    }
+    return true;
+  });
+  assert.ok(passed, 'An aborted lift should reel the hook in above the terrain');
+}
+
+async function desktop(page) {
+  const mode = () => page.evaluate(() => qa.mode);
+  await shot(page, 'title');
+  assert.equal(await page.inputValue('#seed-input'), 'TEMPEST');
+  await page.click('#random-btn');
+  assert.notEqual(await page.inputValue('#seed-input'), 'TEMPEST');
+  await page.fill('#seed-input', 'TEMPEST');
+  await page.click('#help-btn');
+  await page.keyboard.press('Escape');
+  assert.equal(await mode(), 'title');
+  await page.click('#sound-btn');
+  assert.equal(await page.getAttribute('#sound-btn', 'aria-pressed'), 'false');
+  await page.keyboard.press('Enter'); // focused sound toggle
+  await page.locator('#seed-input').press('Enter');
+  assert.equal(await mode(), 'play');
+  await shot(page, 'base');
+  assert.equal(await page.innerText('#fuel'), '0%');
+  for (const value of [20, 40, 60, 80, 100]) {
+    await page.evaluate(() => { tick(21); draw(); });
+    assert.equal(await page.innerText('#fuel'), value + '%');
+    if (value === 60) await shot(page, 'fueling');
+  }
+  assert.equal(await page.innerText('#wind'), 'CALM');
+  await checkMap(page);
+  await key(page, 'r', 90);
+  await shot(page, 'flight');
+  await checkRotor(page);
+  // Take the westward crossing on the default seed at cruising height.
+  await key(page, 'w', 115);
+  await checkRotor(page, true);
+  await shot(page, 'cruise');
+  await page.evaluate(() => { tick(144); draw(); });
+  await shot(page, 'open-sea');
+  assert.equal(await page.innerText('#location'), 'Open sea');
+  assert.equal(await page.evaluate(() => qa.state.heli.level), 5);
+  await key(page, 'Space', 60);
+  await checkRotor(page);
+  await key(page, 'Escape');
+  assert.equal(await mode(), 'pause');
+  await shot(page, 'pause');
+  const pausedTime = await page.evaluate(() => qa.state.timeLeft);
+  await key(page, 'w', 100);
+  assert.equal(await page.evaluate(() => qa.state.timeLeft), pausedTime);
+  await key(page, 'Escape');
+  assert.equal(await mode(), 'play');
+  await key(page, 'v');
+  assert.equal(await page.innerText('#view'), 'S ↑');
+  await checkMap(page);
+  await shot(page, 'flipped');
+  await key(page, 'v');
+  await key(page, 'w', 18);
+  assert.equal(await page.evaluate(() => qa.state.heli.level), 1);
+  await page.click('#sound-btn');
+  const muted = await page.getAttribute('#sound-btn', 'aria-pressed');
+  assert.equal(muted, 'false');
+  await page.waitForFunction(() => qa.audio.ctx.state === 'suspended');
+  await key(page, 'Space');
+  assert.equal(await page.evaluate(() => qa.state.heli.level), 0);
+  assert.equal(await page.getAttribute('#sound-btn', 'aria-pressed'), muted);
+  await page.click('#sound-btn');
+  await page.waitForFunction(() => qa.audio.ctx.state === 'running');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  assert.equal(await mode(), 'pause');
+  await page.click('#secondary');
+  await page.click('#start-btn');
+
+  // Run the full mission through key events. Pause only to capture the
+  // first winch. No position, score, time or objective overrides.
+  const pilot = stopAtWinch => page.evaluate(stop => {
+    let previous = '';
+    function change(code) {
+      if (code === previous) return;
+      if (previous) window.dispatchEvent(new KeyboardEvent('keyup', { code: previous }));
+      if (code) window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+      previous = code;
+    }
+    const s = qa.state;
+    for (let i = 0; i < 22500 && qa.mode === 'play'; i++) {
+      change(qa.pilotKey(s));
+      tick();
+      if (stop && s.rope.phase === 'haul') break;
+    }
+    change('');
+    draw();
+    return { phase: s.rope.phase, status: s.status, score: s.score, lives: s.lives, elapsed: s.elapsed };
+  }, stopAtWinch);
+  assert.equal((await pilot(true)).phase, 'haul');
+  await page.evaluate(() => { tick(10); draw(); });
+  await shot(page, 'winch');
+  await checkNoPickupRings(page);
+  assert.ok(await page.evaluate(() => {
+    const { cable, hook, slings } = qa.scene;
+    return cable.visible && hook.visible && slings.crate.visible && !slings.person.visible
+      && hook.position.distanceTo(slings.crate.position) < 0.001;
+  }));
+  const completed = await pilot(false);
+  console.log('Browser flight', completed);
+  assert.equal(completed.status, 'complete');
+  await shot(page, 'complete');
+  await page.click('#continue');
+  assert.equal(await page.evaluate(() => qa.state.round), 2);
+  assert.equal(await page.evaluate(() => qa.state.score), completed.score);
+  await shot(page, 'round-two');
+  await key(page, 'r', 210);
+
+  // Stage rare camera and failure cases separately from the pilot run.
+  await page.evaluate(() => {
+    const { heli, storm } = qa.state;
+    heli.x = storm.x - 18;
+    heli.z = storm.z + 13;
+    qa.renderer.view.initialized = false;
+    tick();
+  });
+  await shot(page, 'storm');
+  await page.evaluate(() => {
+    const { heli, storm } = qa.state;
+    heli.x = storm.x;
+    heli.z = storm.z - 18;
+    qa.renderer.view.initialized = false;
+    tick();
+    draw();
+  });
+  assert.ok(await page.evaluate(() => qa.state.turbulence > 0.5 && !qa.scene.weather
+    && qa.scene.aircraft.body.rotation.z !== qa.state.heli.roll));
+  await shot(page, 'storm-overhead');
+  await page.evaluate(() => {
+    const s = qa.state;
+    const t = s.world.refugees[0];
+    s.heli.x = t.x - 6;
+    s.heli.z = t.z - 2;
+    s.heli.alt = t.y + 6;
+    qa.renderer.view.initialized = false;
+    tick();
+  });
+  await shot(page, 'survivor');
+  await checkNoPickupRings(page);
+  await page.evaluate(() => {
+    qa.state.heli.alt = 26;
+    qa.state.lives = 1;
+    qa.state.fuel = 0.001;
+    tick(65);
+  });
+  await shot(page, 'crash');
+  await page.evaluate(() => tick(90));
+  assert.equal(await mode(), 'result');
+  await shot(page, 'lost');
+  assert.equal(await page.textContent('#guide'), '');
+  await page.click('#continue');
+  assert.equal(await page.evaluate(() => qa.state.round), 1);
+  assert.equal(await page.evaluate(() => qa.state.lives), 3);
+  await shot(page, 'retry');
+  const memory = await page.evaluate(() => ({ ...qa.renderer.gl.info.memory }));
+  await key(page, 'r', 30);
+  await key(page, 'Escape');
+  await page.click('#secondary');
+  await page.click('#start-btn');
+  await shot(page, 'repeat');
+  const repeated = await page.evaluate(() => ({ ...qa.renderer.gl.info.memory }));
+  assert.deepEqual(repeated, memory);
+  console.log('After replay', repeated);
+  await checkBank(page, true);
+  await key(page, 'Escape');
+  await page.click('#secondary');
+  await page.click('#start-btn');
+  await checkBank(page, false);
+  // Fly over an inlet inside the island radius but off the actual coast.
+  await page.evaluate(async () => {
+    const { groundAt } = await import('/src/world/Surface.js');
+    const { world, heli } = qa.state;
+    const home = world.islands[0];
+    for (let angle = 0; angle < 2 * Math.PI; angle += 0.1) {
+      const x = Math.cos(angle) * home.radius * 0.93;
+      const z = Math.sin(angle) * home.radius * 0.93;
+      if (groundAt(world, x, z) > -0.5) continue;
+      Object.assign(heli, { x, z, alt: 18 });
+      tick();
+      draw();
+      return;
+    }
+    throw new Error('Expected open water inside the harbor bounds');
+  });
+  assert.equal(await page.evaluate(() => qa.state.heli.surface.land), false);
+  assert.equal(await page.innerText('#location'), 'Open sea');
+  await checkCanceledLift(page);
+}
+
+async function mobile(page) {
+  await shot(page, 'phone');
+  await page.tap('#start-btn');
+  const hud = '#mission, #timer, #sound-btn, #pause-btn, #guide, #radar, #instruments, #touch>div';
+  await page.evaluate(() => tick(102));
+  await shot(page, 'phone-flight');
+  await checkLayout(page, hud);
+  assert.match(await page.innerText('#guide'), /Rise/);
+  await checkMap(page);
+  await page.tap('#flip-btn');
+  await page.evaluate(() => draw());
+  assert.equal(await page.innerText('#view'), 'S ↑');
+  await page.tap('[data-key=KeyR]');
+  await page.evaluate(() => tick(5));
+  assert.equal(await page.evaluate(() => qa.state.status), 'running');
+  await page.setViewportSize({ width: 375, height: 667 });
+  await shot(page, 'compact');
+  // Low approach over a nearby island.
+  await page.evaluate(() => {
+    const { heli, world } = qa.state;
+    const target = world.crates[0];
+    heli.x = target.x + 5;
+    heli.z = target.z - 17;
+    heli.alt = target.y + 13;
+    qa.renderer.view.initialized = false;
+    tick();
+  });
+  await shot(page, 'compact-flight');
+  await checkLayout(page, hud);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await shot(page, 'landscape');
+  await checkLayout(page, hud);
+  await checkMap(page);
+  for (const width of [568, 720]) {
+    await page.setViewportSize({ width, height: width === 568 ? 320 : 360 });
+    await page.evaluate(() => {
+      const s = qa.state;
+      const target = s.world.refugees[0];
+      s.heli.x = target.x + 18;
+      s.heli.z = target.z;
+      s.heli.alt = target.y + 12;
+      qa.renderer.view.initialized = false;
+      tick();
+      s.wind = 0.65;
+    });
+    await shot(page, 'wind-' + width);
+    await checkLayout(page, hud + ', #warning');
+  }
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.tap('#pause-btn');
+  await page.tap('#secondary');
+  await shot(page, 'landscape-title');
+  await checkLayout(page, '#start-btn, #help-btn, .seed, .brand, .best, #sound-btn');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await shot(page, 'small');
+  await checkLayout(page, '#start-btn, #help-btn, .seed, .brand, .best, #sound-btn');
+  await page.tap('#start-btn');
+  await shot(page, 'small-flight');
+  await checkLayout(page, hud);
+  assert.ok(await page.evaluate(() => {
+    const { camera } = qa.renderer;
+    const center = qa.scene.aircraft.body.position.clone().project(camera);
+    const mapTop = document.querySelector('#radar').getBoundingClientRect().top;
+    return (1 - center.y) * innerHeight / 2 + 40 < mapTop;
+  }), 'The minimap must clear the helicopter at lift-off');
+}
+
+// Run the actual packaged application with its native scheduler and no
+// network. This pass deliberately has no route substitution or test hooks.
+async function standalone() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, offline: true });
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', r => { if (/^https?:/.test(r.url())) errors.push(r.url()); });
+  await page.goto(pathToFileURL('dist/Cyclone-2026.html').href);
+  await page.evaluate(() => document.fonts.ready);
+  assert.ok(await page.locator('#start-btn').isEnabled());
+  await page.screenshot({ path: images + '/offline.png' });
+  await page.keyboard.press('Enter');
+  await page.keyboard.down('r');
+  await page.waitForFunction(() => parseFloat(document.querySelector('#alt').textContent) > 12);
+  await page.keyboard.up('r');
+  await page.keyboard.press('w');
+  await page.waitForFunction(() => document.querySelector('#speed').textContent === '+1');
+  await page.click('#sound-btn');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('#speed').textContent === '0');
+  await page.keyboard.press('Escape');
+  await page.locator('#briefing').waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
+  await page.locator('#briefing').waitFor({ state: 'hidden' });
+  await page.close();
+  console.log('Offline file launch, climb, cruise, hover and pause passed');
+}
+
+try {
+  const page = await openPage();
+  await desktop(page);
+  await page.close();
+  const phone = await openPage(true);
+  await replayTouchFlight(phone, shot);
+  await phone.reload();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.evaluate(() => document.fonts.ready);
+  await mobile(phone);
+  await phone.close();
+  await standalone();
+  assert.deepEqual(errors, []);
+  console.log('Browser checks passed. Screenshots in ' + images);
+} finally {
+  await browser.close();
+}

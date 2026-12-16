@@ -1,3 +1,5 @@
+import { CONFIG } from '../config.js';
+
 const SILENT_GAIN = 0.0001;
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -13,18 +15,18 @@ export class AudioSystem {
   }
 
   #ensure() {
+    if (this.muted || this.unavailable) return null;
     if (typeof window === 'undefined' || (!window.AudioContext && !window.webkitAudioContext)) return null;
     if (!this.ctx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new Ctx();
+      try {
+        this.ctx = new Ctx();
+      } catch {
+        this.unavailable = true;
+        return null;
+      }
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
     return this.ctx;
-  }
-
-  #fade(gainNode, value, timeConstant = 0.08) {
-    if (!gainNode || !this.ctx) return;
-    gainNode.gain.setTargetAtTime(Math.max(SILENT_GAIN, value), this.ctx.currentTime, timeConstant);
   }
 
   #tone(ctx, freq, time, duration, type, gain) {
@@ -81,61 +83,37 @@ export class AudioSystem {
   #ensureHeliVoice(ctx) {
     if (this.heli) return this.heli;
 
+    // Three complete revolutions. Pulses are generated at audio rate so a
+    // slow display or irregular animation frames won't scramble the beat.
+    const { hoverRps, blades } = CONFIG.rotor;
+    const length = Math.round(ctx.sampleRate * 3 / hoverRps);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const pcm = buffer.getChannelData(0);
+    const noise = this.#getNoiseBuffer(ctx).getChannelData(0);
+    const wave = cycles => Math.sin(2 * Math.PI * cycles);
+    for (let i = 0; i < length; i++) {
+      const t = i / ctx.sampleRate;
+      const beats = 3 * blades * i / length;
+      const phase = beats % 1;
+      const hit = phase / (blades * hoverRps);
+      const impulse = (1 - Math.exp(-phase * 120)) * Math.exp(-phase * 5.4);
+      const strength = Math.floor(beats) % blades === 0 ? 1 : 0.82;
+      const slap = wave(114 * hit - 41 * hit * hit) + 0.57 * wave(227 * hit - 85 * hit * hit);
+      const exhaust = wave(84 * t + 0.15 * wave(beats)) + 0.45 * wave(168 * t + 0.3);
+      const whine = wave(427 * t + 0.22 * wave(beats));
+      pcm[i] = 0.21 * strength * impulse * (slap + 1.9 * noise[i % noise.length])
+        + 0.049 * exhaust + 0.013 * whine + 0.065 * noise[i % noise.length];
+    }
+
+    const source = ctx.createBufferSource();
+    source.loop = true;
+    source.buffer = buffer;
     const master = ctx.createGain();
-    const chopGain = ctx.createGain();
-    const bodyGain = ctx.createGain();
-    const harmonicGain = ctx.createGain();
-    const noiseGain = ctx.createGain();
-    const bodyFilter = ctx.createBiquadFilter();
-    const noiseFilter = ctx.createBiquadFilter();
-
-    master.gain.value = SILENT_GAIN;
-    chopGain.gain.value = 0.45;
-    bodyGain.gain.value = 0.62;
-    harmonicGain.gain.value = 0.14;
-    noiseGain.gain.value = 0.018;
-    bodyFilter.type = 'lowpass';
-    bodyFilter.frequency.value = 380;
-    noiseFilter.type = 'bandpass';
-    noiseFilter.frequency.value = 180;
-    noiseFilter.Q.value = 0.7;
-
-    const bodyOsc = ctx.createOscillator();
-    bodyOsc.type = 'sawtooth';
-    bodyOsc.frequency.value = 22;
-
-    const harmonicOsc = ctx.createOscillator();
-    harmonicOsc.type = 'triangle';
-    harmonicOsc.frequency.value = 56;
-
-    const noiseSource = this.#createNoiseSource(ctx);
-
-    bodyOsc.connect(bodyGain);
-    harmonicOsc.connect(harmonicGain);
-    bodyGain.connect(bodyFilter);
-    harmonicGain.connect(bodyFilter);
-    bodyFilter.connect(chopGain);
-    noiseSource.connect(noiseFilter);
-    noiseFilter.connect(noiseGain);
-    noiseGain.connect(chopGain);
-    chopGain.connect(master);
+    master.gain.value = 0;
+    source.connect(master);
     master.connect(ctx.destination);
-
-    bodyOsc.start();
-    harmonicOsc.start();
-    noiseSource.start();
-
-    this.heli = {
-      master,
-      chopGain,
-      bodyGain,
-      harmonicGain,
-      noiseGain,
-      bodyFilter,
-      noiseFilter,
-      bodyOsc,
-      harmonicOsc,
-    };
+    source.start();
+    this.heli = { master, source };
     return this.heli;
   }
 
@@ -260,32 +238,28 @@ export class AudioSystem {
   }
 
   enable() {
-    this.#ensure();
+    const ctx = this.#ensure();
+    if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
   }
 
-  setHelicopterRotor({ spin, active = true, turbulence = 0, load = 0 } = {}) {
+  setMuted(muted) {
+    this.muted = muted;
+    if (muted) {
+      this.stopWorldAudio();
+      this.ctx?.suspend().catch(() => {});
+    } else if (this.ctx) this.enable();
+  }
+
+  setHelicopterRotor({ rps, load = 0 }) {
     const ctx = this.#ensure();
     if (!ctx) return;
-    const heli = this.#ensureHeliVoice(ctx);
-    const t = ctx.currentTime;
-    const norm = clamp01((spin - 0.05) / 2.8);
-    const wobble =
-      turbulence * (
-        Math.sin(t * (2.6 + turbulence * 4.6)) * 5.2
-        + Math.sin(t * (8.2 + turbulence * 13)) * 2.4
-      );
-    const chopPulse = Math.abs(Math.sin(t * (9.5 + norm * 14 + turbulence * 22)));
-    const masterGain = active ? 0.016 + norm * 0.05 + load * 0.012 : SILENT_GAIN;
-
-    heli.bodyOsc.frequency.setTargetAtTime(Math.max(18, 24 + norm * 18 + load * 4 + wobble), t, 0.06);
-    heli.harmonicOsc.frequency.setTargetAtTime(Math.max(40, 64 + norm * 84 + load * 10 + wobble * 2.1), t, 0.06);
-    heli.bodyFilter.frequency.setTargetAtTime(320 + norm * 470 + load * 90, t, 0.07);
-    heli.noiseFilter.frequency.setTargetAtTime(170 + norm * 280 + turbulence * 240, t, 0.07);
-    heli.bodyGain.gain.setTargetAtTime(0.48 + norm * 0.22 + load * 0.08, t, 0.07);
-    heli.harmonicGain.gain.setTargetAtTime(0.08 + norm * 0.12 + turbulence * 0.06, t, 0.07);
-    heli.noiseGain.gain.setTargetAtTime(0.012 + norm * 0.024 + turbulence * 0.045, t, 0.07);
-    heli.chopGain.gain.setTargetAtTime(0.38 + chopPulse * (0.16 + norm * 0.18 + turbulence * 0.28), t, 0.05);
-    heli.master.gain.setTargetAtTime(masterGain, t, active ? 0.05 : 0.12);
+    const { source, master } = this.#ensureHeliVoice(ctx);
+    const { hoverRps, maxRps } = CONFIG.rotor;
+    const pitch = rps / hoverRps;
+    const power = clamp01((rps - hoverRps) / (maxRps - hoverRps));
+    const volume = clamp01(pitch) * (0.93 + 0.37 * power + 0.09 * load);
+    source.playbackRate.setTargetAtTime(Math.max(0.08, pitch), ctx.currentTime, 0.025);
+    master.gain.setTargetAtTime(volume, ctx.currentTime, 0.035);
   }
 
   setPickupWinch(mode = null, progress = 0) {
@@ -305,7 +279,7 @@ export class AudioSystem {
     pickup.gritFilter.frequency.setTargetAtTime((isRefugee ? 380 : 250) + lift * 180, t, 0.05);
     pickup.toneGain.gain.setTargetAtTime((isRefugee ? 0.05 : 0.07) + buzz * 0.03, t, 0.05);
     pickup.gritGain.gain.setTargetAtTime((isRefugee ? 0.012 : 0.02) + lift * 0.02, t, 0.05);
-    pickup.master.gain.setTargetAtTime(isRefugee ? 0.018 : 0.024, t, 0.05);
+    pickup.master.gain.setTargetAtTime(isRefugee ? 0.58 : 0.54, t, 0.05);
   }
 
   setAircraftFlyby(distance = Infinity, relX = 0, speed = 0) {
@@ -327,7 +301,7 @@ export class AudioSystem {
     plane.bodyGain.gain.setTargetAtTime(0.04 + close * 0.14, t, 0.08);
     plane.hissGain.gain.setTargetAtTime(0.01 + close * 0.05, t, 0.08);
     if (plane.panner) plane.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, relX / 55)), t, 0.08);
-    plane.master.gain.setTargetAtTime(0.01 + close * close * 0.06, t, 0.08);
+    plane.master.gain.setTargetAtTime(0.015 + close * close * 0.55, t, 0.08);
   }
 
   setCycloneBuffet(intensity = 0) {
@@ -341,15 +315,10 @@ export class AudioSystem {
     }
 
     const force = clamp01(intensity);
-    buffet.lowpass.frequency.setTargetAtTime(120 + force * 260, t, 0.08);
-    buffet.bandpass.frequency.setTargetAtTime(48 + force * 180, t, 0.08);
-    buffet.noiseGain.gain.setTargetAtTime(0.08 + force * 0.08, t, 0.08);
-    buffet.master.gain.setTargetAtTime(0.012 + force * force * 0.08, t, 0.08);
-  }
-
-  stopHelicopter() {
-    if (!this.heli || !this.ctx) return;
-    this.heli.master.gain.setTargetAtTime(SILENT_GAIN, this.ctx.currentTime, 0.08);
+    buffet.lowpass.frequency.setTargetAtTime(350 + force * 650, t, 0.08);
+    buffet.bandpass.frequency.setTargetAtTime(115 + force * 340, t, 0.08);
+    buffet.noiseGain.gain.setTargetAtTime(0.28 + force * 0.45, t, 0.08);
+    buffet.master.gain.setTargetAtTime(0.02 + force * 0.85, t, 0.08);
   }
 
   stopWorldAudio() {
@@ -364,39 +333,49 @@ export class AudioSystem {
     const ctx = this.#ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
+    if (name === 'complete') {
+      [392, 494, 587, 784].forEach((freq, i) => this.#tone(ctx, freq, t + i * 0.14, 0.42, 'triangle', 0.07));
+      return;
+    }
     if (name === 'drop') {
-      this.#tone(ctx, 380, t, 0.08, 'square', 0.04);
-      this.#tone(ctx, 260, t + 0.07, 0.1, 'triangle', 0.05);
+      this.#tone(ctx, 380, t, 0.08, 'square', 0.084);
+      this.#tone(ctx, 260, t + 0.07, 0.1, 'triangle', 0.105);
+      return;
+    }
+    if (name === 'fuelTick') {
+      this.#tone(ctx, 1050, t, 0.062, 'square', 0.11);
+      this.#tone(ctx, 520, t + 0.008, 0.084, 'triangle', 0.15);
+      this.#noiseBurst(ctx, t, 0.045, 0.21, 2400);
       return;
     }
     if (name === 'tick') {
-      this.#tone(ctx, 900, t, 0.045, 'square', 0.035);
+      this.#tone(ctx, 900, t, 0.045, 'square', 0.074);
       return;
     }
     if (name === 'pickupCrateAttach') {
-      this.#tone(ctx, 150, t, 0.12, 'square', 0.045);
-      this.#tone(ctx, 210, t + 0.03, 0.14, 'triangle', 0.04);
+      this.#tone(ctx, 150, t, 0.12, 'square', 0.095);
+      this.#tone(ctx, 210, t + 0.03, 0.14, 'triangle', 0.084);
       return;
     }
     if (name === 'pickupCrateComplete') {
-      this.#tone(ctx, 320, t, 0.08, 'triangle', 0.05);
-      this.#tone(ctx, 460, t + 0.07, 0.12, 'triangle', 0.045);
+      this.#tone(ctx, 320, t, 0.08, 'triangle', 0.105);
+      this.#tone(ctx, 460, t + 0.07, 0.12, 'triangle', 0.095);
       return;
     }
     if (name === 'pickupRefugeeAttach') {
-      this.#tone(ctx, 620, t, 0.08, 'sine', 0.035);
-      this.#tone(ctx, 780, t + 0.05, 0.1, 'sine', 0.03);
+      this.#tone(ctx, 620, t, 0.08, 'sine', 0.074);
+      this.#tone(ctx, 780, t + 0.05, 0.1, 'sine', 0.063);
       return;
     }
     if (name === 'pickupRefugeeComplete') {
-      this.#tone(ctx, 720, t, 0.08, 'triangle', 0.04);
-      this.#tone(ctx, 980, t + 0.06, 0.12, 'triangle', 0.038);
+      this.#tone(ctx, 720, t, 0.08, 'triangle', 0.084);
+      this.#tone(ctx, 980, t + 0.06, 0.12, 'triangle', 0.08);
       return;
     }
     if (name === 'crashImpact') {
       this.#noiseBurst(ctx, t, 0.28, 0.09, 720);
-      this.#tone(ctx, 120, t, 0.22, 'sawtooth', 0.06);
-      this.#tone(ctx, 78, t + 0.03, 0.35, 'triangle', 0.06);
+      this.#tone(ctx, 120, t, 0.22, 'sawtooth', 0.126);
+      this.#tone(ctx, 78, t + 0.03, 0.35, 'triangle', 0.126);
     }
   }
 }

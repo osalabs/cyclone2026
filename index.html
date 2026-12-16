@@ -1,95 +1,105 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cyclone2026: ZX Rescue</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800&family=Rajdhani:wght@500;600;700&family=VT323&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles/main.css?v=20260409-ui1" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#082538">
+  <title>Cyclone 2026 · ZX Rescue</title>
+  <link rel="stylesheet" href="styles/main.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%23ff622f'/%3E%3Cpath d='M5 16h22M16 5v22' stroke='white' stroke-width='6'/%3E%3C/svg%3E">
 </head>
 <body>
-  <div id="app">
-    <div id="top-area">
-      <canvas id="game-canvas"></canvas>
-      <div id="top-overlay" class="hidden"></div>
-    </div>
-    <div id="bottom-panel">
-      <div id="hud-left">
-        <div class="hud-title">Map</div>
-        <canvas id="minimap-canvas" width="256" height="256"></canvas>
+  <svg style="position:absolute;width:0;height:0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="play" viewBox="0 0 24 24"><path d="M5 2 22 12 5 22Z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
+      <symbol id="dice" viewBox="0 0 24 24"><g transform="rotate(15 12 12)"><rect x="3" y="3" width="18" height="18" rx="4"/><path stroke-width="3" d="M8 8h0m8 0h0m-4 4h0m-4 4h0m8 0h0"/></g></symbol>
+      <symbol id="trophy" viewBox="0 0 24 24"><path d="M6 3h12c0 8-1 12-6 12S6 11 6 3Zm0 2H2q0 7 5 7M18 5h4q0 7-5 7m-5 3v5m-5 1h10"/></symbol>
+      <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z"/><path d="M16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+      <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Zm13 0 6 6m0-6-6 6"/></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+      <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+      <symbol id="crate" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5v11l-10 5-10-5Zm0 0 10 5 10-5M12 12v11M7 5l10 5v4"/></symbol>
+      <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2q1-5 8-5t8 5v2Z"/></symbol>
+      <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+      <symbol id="fuel-icon" viewBox="0 0 24 24"><path d="M3 21V3h11v18M1 21h15M3 11h11m0 2h2q2 0 2 3v2q0 2 2 2t2-2V8l-4-4m1 2v3l3 2"/></symbol>
+      <symbol id="heli" viewBox="0 0 28 24"><path d="M2 4h15M9 4v4M3 16c-2-4 2-8 6-8h6l2 3 9-2v3l-9 2-2 3H5Zm22-10 2 9M7 17v3m7-3v3M3 19l2 2h13"/></symbol>
+      <symbol id="wind-icon" viewBox="0 0 24 24"><path d="M2 8h10a3 3 0 1 0-3-3M1 12h18a3 3 0 1 0-3-3M4 16h9a3 3 0 1 1-3 3"/></symbol>
+    </defs>
+  </svg>
+  <canvas id="game-canvas" aria-label="3D helicopter flight"></canvas>
+  <main id="menu">
+    <header>
+      <div class="brand"><svg viewBox="0 0 68 32" aria-hidden="true"><path fill="currentColor" d="M1 5h18l3 5H4Zm5 8h15l1 4H10Zm7 7h10l3 4h-9ZM67 5H49l-3 5h18Zm-5 8H47l-1 4h12Zm-7 7H45l-3 4h9Z"/><circle cx="34" cy="14.5" r="12" fill="#ff6534"/><path d="M34 7v15m-7.5-7.5h15" stroke="white" stroke-width="4.5"/></svg> ZX RESCUE</div>
+      <div class="best"><svg class="icon"><use href="#trophy"/></svg> Best <strong id="best-score">0</strong></div>
+    </header>
+    <div class="launch">
+      <h1>Cyclone<span>2026<i></i></span></h1>
+      <p>Recover five medical crates and fly home. Rescue survivors for bonus points.</p>
+      <div class="actions">
+        <button id="start-btn" class="primary" disabled><svg class="icon"><use href="#play"/></svg>Start mission</button>
+        <button id="help-btn"><svg class="icon"><use href="#book"/></svg>How to fly</button>
       </div>
-      <div id="hud-center">
-        <div class="hud-title">Flight</div>
-        <div id="flight-bars">
-          <div class="flight-col">
-            <div class="flight-head">A</div>
-            <div class="flight-track segmented" style="--segments: 7;"><div id="hud-alt-fill" class="flight-fill alt"></div></div>
-          </div>
-          <div class="flight-col">
-            <div class="flight-head">S</div>
-            <div class="flight-track segmented" style="--segments: 5;"><div id="hud-speed-fill" class="flight-fill speed"></div></div>
-          </div>
-          <div class="flight-col">
-            <div class="flight-head">F</div>
-            <div class="flight-track segmented" style="--segments: 5;"><div id="hud-fuel-fill" class="flight-fill fuel"></div></div>
-          </div>
-          <div class="flight-col">
-            <div class="flight-head">T</div>
-            <div class="flight-track"><div id="hud-time-fill" class="flight-fill time"></div></div>
-          </div>
-        </div>
-      </div>
-      <div id="hud-right">
-        <div class="hud-title">Mission</div>
-        <div class="crates-row">
-          <span class="gauge-label">Crates</span>
-          <div id="hud-crates-icons" class="crates-icons"></div>
-        </div>
-        <div class="stat">Refugees: <span id="hud-refugees">0</span></div>
-        <div class="metric-row">
-          <span class="gauge-label">Wind</span>
-          <div class="continuous-wrap">
-            <div id="hud-wind-fill" class="continuous-fill wind"></div>
-          </div>
-          <span id="hud-wind-alert" class="status-pill">CLEAR</span>
-        </div>
-        <div id="hud-split-row">
-          <div id="hud-aircraft-alert" class="split-cell"></div>
-          <div id="hud-view-cell" class="split-cell">View North</div>
-        </div>
-        <div class="lives-row">
-          <span class="gauge-label">Lives</span>
-          <div id="hud-lives" class="lives-icons"></div>
-        </div>
-        <div id="legend">
-          A/D or Left/Right rotate, W/S or Up/Down set speed (-5..+5), R/F altitude, Mouse Wheel tilt, V view N/S, M map zoom, L land, Esc pause.
-        </div>
+      <div class="seed">
+        <label for="seed-input">Map seed</label>
+        <input id="seed-input" value="TEMPEST" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="random-btn" title="Random seed" aria-label="Random seed"><svg class="icon"><use href="#dice"/></svg></button>
       </div>
     </div>
-  </div>
-
-  <div id="menu" class="modal">
-    <div class="menu-kicker">Rescue Command // Cyclone Watch</div>
-    <h1>Cyclone2026: ZX Rescue</h1>
-    <div class="menu-subtitle">Medical retrieval sorties across scattered islands in storm-threatened airspace.</div>
-    <div class="menu-tags">
-      <span class="menu-tag">5 Crates</span>
-      <span class="menu-tag">Optional Rescues</span>
-      <span class="menu-tag">Aircraft Hazard</span>
+  </main>
+  <section id="hud" aria-label="Flight instruments" hidden>
+    <div id="mission" class="panel">
+      <span class="round">Round <b id="round">1</b></span>
+      <span title="Medical crates"><svg class="icon amber"><use href="#crate"/></svg><strong id="crates">0/5</strong></span>
+      <span title="Survivors rescued"><svg class="icon mint"><use href="#person"/></svg><strong id="rescued">0</strong></span>
+      <span title="Lives"><svg class="icon"><use href="#heli"/></svg><strong id="lives">3</strong></span>
+      <span title="Score" id="score">0</span>
     </div>
-    <label class="menu-seed">Seed: <input id="seed-input" value="ZXRESCUE" /></label>
-    <div class="buttons">
-      <button id="start-btn">Start Mission</button>
-      <button id="random-btn">Random Seed</button>
+    <div id="timer" class="panel"><svg class="icon"><use href="#clock"/></svg><strong id="time">6:00</strong></div>
+    <button id="pause-btn" title="Pause (Esc)" aria-label="Pause"><svg class="icon"><use href="#pause"/></svg></button>
+    <div id="guide" aria-live="polite"></div>
+    <div id="warning" role="status"></div>
+    <div class="panel" id="radar">
+      <canvas id="minimap-canvas" width="640" height="640" aria-label="Island names, your heading, aircraft and cyclone"></canvas>
+      <span><b id="view">N ↑</b><span id="location">Port Aurora</span></span>
     </div>
-    <p id="menu-note">
-      Collect 5 crates, rescue optional refugees, return to base and land before fuel/time run out.<br />
-      Controls: A/D or Left/Right rotate, W/S or Up/Down set speed levels, R/F altitude, Mouse Wheel tilt, V view N/S, M map zoom, L land, Esc pause.
-    </p>
-  </div>
-
-  <script type="module" src="src/main.js?v=20260409-heli22"></script>
+    <div class="panel" id="instruments">
+      <div><span>Height</span><strong id="alt"></strong><i><i id="alt-bar"></i></i></div>
+      <div><span>Speed</span><strong id="speed"></strong><i><i id="speed-bar"></i></i></div>
+      <div><span><svg class="icon"><use href="#fuel-icon"/></svg>Fuel</span><strong id="fuel"></strong><i><i id="fuel-bar"></i></i></div>
+      <div><span><svg class="icon"><use href="#wind-icon"/></svg>Wind</span><strong id="wind"></strong><i><i id="wind-bar"></i></i></div>
+    </div>
+    <div class="panel" id="keys"><span><kbd>A</kbd><kbd>D</kbd> Turn</span><span><kbd>W</kbd><kbd>S</kbd> Speed</span><span><kbd>R</kbd><kbd>F</kbd> Height</span><span><kbd>V</kbd> View</span><span><kbd>Space</kbd> Hover</span></div>
+    <div id="touch">
+      <div><button id="flip-btn">View</button><button data-key="Space">Hover</button><button data-key="KeyA" aria-label="Turn left">↶</button><button data-key="KeyD" aria-label="Turn right">↷</button></div>
+      <div><button data-key="KeyR">Rise</button><button data-key="KeyW">Faster</button><button data-key="KeyF">Lower</button><button data-key="KeyS">Slower</button></div>
+    </div>
+  </section>
+  <button id="sound-btn" aria-label="Sound" aria-pressed="true" title="Mute sound"><svg class="icon"><use href="#sound"/></svg></button>
+  <dialog id="briefing" aria-labelledby="heading">
+    <button class="close" aria-label="Close"><svg class="icon"><use href="#cross"/></svg></button>
+    <p id="kicker"></p>
+    <h2 id="heading"></h2>
+    <p id="summary"></p>
+    <div id="manual">
+      <div class="instructions">
+        <p><b>01</b> Hold <strong data-control="Rise">R</strong> to clear the trees. Hold <strong data-control="Faster">W</strong> for +4 or +5 over open sea. Slow down near shore.</p>
+        <p><b>02</b> Search the islands for gold crates and waving survivors. Brake with <strong data-control="Hover">Space</strong> directly above them. Hover at <strong>1.5–7 m</strong> until the winch finishes.</p>
+        <p><b>03</b> Find one of two remote <strong>H</strong> pads to refuel. Land on the orange pad at <strong>Port Aurora</strong> with five crates to finish. Survivors earn bonus points.</p>
+      </div>
+      <p class="mobile-note">Turn with the arrows. Tap View to look from the other side of an island.</p>
+      <div class="shortcuts">
+        <span><kbd>A</kbd><kbd>D</kbd> Turn</span><span><kbd>W</kbd><kbd>S</kbd> Speed / reverse</span>
+        <span><kbd>R</kbd><kbd>F</kbd> Rise / lower</span><span><kbd>Space</kbd> Hover</span>
+        <span><kbd>L</kbd> Land below 7 m</span>
+<span><kbd>V</kbd> Flip view</span>
+        <span><kbd>Wheel</kbd> Tilt view</span><span><kbd>Esc</kbd> Pause</span>
+      </div>
+      <p class="note">Watch the red swirl on the small map. The cyclone is invisible in flight. Turn away if you feel a shudder and keep clear of passing planes.</p>
+    </div>
+    <div class="actions"><button id="continue" class="primary"></button><button id="secondary"></button></div>
+  </dialog>
+  <p id="error" role="alert" hidden></p>
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>

@@ -1,165 +1,162 @@
+import { CONFIG } from '../config.js';
+import { clamp, TAU } from '../systems/utils.js';
+
+function circle(ctx, x, y, r, fill, stroke) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  }
+}
+
+function chartBackground(world) {
+  const canvas = document.createElement('canvas');
+  const { n, h } = world;
+  canvas.width = canvas.height = 840;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#0c3248';
+  ctx.fillRect(0, 0, 840, 840);
+  ctx.fillStyle = '#37607666';
+  for (let i = 0; i < 840; i += 84) {
+    ctx.fillRect(i, 0, 1, 840);
+    ctx.fillRect(0, i, 840, 1);
+  }
+  const step = 840 / (n - 1);
+  for (let i = 0; i < h.length; i++) {
+    if (h[i] < -2.3) continue;
+    ctx.fillStyle = h[i] <= 0 ? '#18536a' : h[i] < 0.77 ? '#ddc785' : h[i] < 3.4 ? '#509b72' : '#398468';
+    const x = (i % n - 0.5) * step, y = (Math.floor(i / n) - 0.5) * step;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + step) - Math.round(x), Math.round(y + step) - Math.round(y));
+  }
+  return canvas;
+}
+
+const offsets = [0, -13, 13, -25, 25].flatMap(dx =>
+  [29, -29, 35, -35, 21, -21, 0, 40, -40, 12, -12].map(dy => [dx, dy]));
+
+// Keep the lettering upright in both views. Try the opposite coast if
+// a marker passes over the name. Reuse the result until a marker moves.
+function labelLayout(ctx, islands, size, xy, compact, markers) {
+  const fontSize = compact ? 29 : 22;
+  ctx.font = '700 ' + fontSize + 'px Condensed, sans-serif';
+  const placed = [];
+  const centers = islands.map(xy);
+  // Islands beneath moving symbols have fewer free positions.
+  const clearance = centers.map(([x, y]) =>
+    Math.min(54, ...markers.map(([mx, my]) => Math.hypot(x - mx, y - my))));
+  const order = [...islands].sort((a, b) => clearance[a.id] - clearance[b.id]);
+  for (const { name, id } of order) {
+    const [x, y] = centers[id];
+    const width = Math.min(ctx.measureText(name).width, id ? 78 : 91);
+    let best = Infinity, top, left;
+    for (const [dx, dy] of offsets) {
+      const px = clamp(x + dx, width / 2 + 5, size - width / 2 - 5);
+      const py = y + dy;
+      if (py < fontSize / 2 || py > size - fontSize / 2) continue;
+      let cost = Math.abs(dx) * 0.55;
+      for (const label of placed) {
+        if (Math.abs(px - label.x) < (width + label.width) / 2 + 5)
+          cost += Math.max(0, fontSize - Math.abs(py - label.y)) * 100;
+      }
+      for (const [mx, my, radius] of markers) {
+        const gap = Math.max(0, Math.abs(px - mx) - width / 2 - 2);
+        const dz = Math.max(0, Math.abs(py - my) - fontSize * 0.41);
+        cost += Math.max(0, radius - Math.hypot(gap, dz)) * 15;
+      }
+      for (const [cx, cy] of centers) {
+        if (Math.abs(px - cx) < width / 2 + 10) cost += Math.max(0, 22 - Math.abs(py - cy));
+      }
+      if (cost < best) { best = cost; left = px; top = py; }
+      if (!best) break;
+    }
+    placed.push({ name, x: left, y: top, width, home: id === 0 });
+  }
+  return placed;
+}
+
 export class Minimap {
-  constructor(canvas) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.ctx.imageSmoothingEnabled = false;
-    this.big = false;
-    this.cycloneShown = { x: 0, z: 0 };
-    this.planeShown = { x: 0, z: 0, visible: false };
-    this.nextCycloneSampleAtMs = 0;
-    this.seenRound = -1;
-    if (document.fonts?.load) document.fonts.load('11px "VT323"');
+  constructor(world) {
+    this.world = world;
+    this.background = chartBackground(world);
   }
 
-  syncCanvasSize() {
-    const panel = this.canvas.parentElement;
-    let side = Math.min(this.canvas.clientWidth || this.canvas.width, this.canvas.clientHeight || this.canvas.height);
-    if (panel) {
-      const panelStyle = getComputedStyle(panel);
-      const padX = (parseFloat(panelStyle.paddingLeft) || 0) + (parseFloat(panelStyle.paddingRight) || 0);
-      const padY = (parseFloat(panelStyle.paddingTop) || 0) + (parseFloat(panelStyle.paddingBottom) || 0);
-      const title = panel.querySelector('.hud-title');
-      let titleH = 0;
-      if (title) {
-        const ts = getComputedStyle(title);
-        titleH = title.getBoundingClientRect().height + (parseFloat(ts.marginTop) || 0) + (parseFloat(ts.marginBottom) || 0);
-      }
-      const availW = Math.max(0, panel.clientWidth - padX - 2);
-      const availH = Math.max(0, panel.clientHeight - padY - titleH - 2);
-      side = Math.min(availW, availH);
-    }
-    side = Math.max(64, Math.floor(side || 64));
-    this.canvas.style.width = `${side}px`;
-    this.canvas.style.height = `${side}px`;
-    if (this.canvas.width !== side || this.canvas.height !== side) {
-      this.canvas.width = side;
-      this.canvas.height = side;
-      this.ctx.imageSmoothingEnabled = false;
-    }
-  }
-
-  toggleBig() {
-    this.big = !this.big;
-    this.syncCanvasSize();
-  }
-
-  drawCycloneIcon(mx, mz) {
-    const { ctx } = this;
-    const arms = 6;
+  draw(canvas, state, north) {
+    const ctx = canvas.getContext('2d');
+    // Keep type and aircraft symbols in chart units. Only positions and
+    // the physical storm footprint scale with the world.
+    const size = 420, unit = size / this.world.size;
+    const { heli, storm } = state;
+    const sign = north ? 1 : -1;
+    const xy = obj => [size / 2 + obj.x * sign * unit, size / 2 + obj.z * sign * unit];
+    const scale = canvas.width / size;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.save();
-    ctx.translate(mx, mz);
-    ctx.fillStyle = '#404753';
-
-    for (let i = 0; i < arms; i++) {
-      const a = (i / arms) * Math.PI * 2;
-      ctx.save();
-      ctx.rotate(a);
-      ctx.beginPath();
-      ctx.moveTo(0.6, -1.6);
-      ctx.bezierCurveTo(3.2, -8.6, 10.8, -11.2, 15.4, -7.8);
-      ctx.bezierCurveTo(16.9, -6.6, 16.6, -4.5, 14.7, -4.1);
-      ctx.bezierCurveTo(9.5, -3.3, 4.2, -0.1, 1.1, 3.4);
-      ctx.bezierCurveTo(-0.2, 1.9, -0.4, 0.3, 0.6, -1.6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+    if (!north) {
+      ctx.translate(size, size);
+      ctx.rotate(Math.PI);
     }
-
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.beginPath();
-    ctx.arc(0, 0, 4.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(this.background, 0, 0, size, size);
     ctx.restore();
-  }
-
-  draw(state) {
-    this.syncCanvasSize();
-    const { ctx, canvas } = this;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#0a2432';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const s = state.world.size;
-    const map = (x, z) => [((x / s) + 0.5) * canvas.width, ((z / s) + 0.5) * canvas.height];
-    const step = Math.max(1, Math.floor(state.world.n / 96));
-    const cellW = Math.max(1, Math.ceil((step * canvas.width) / state.world.n));
-    const cellH = Math.max(1, Math.ceil((step * canvas.height) / state.world.n));
-
-    for (let y = 0; y < state.world.n; y += step) {
-      for (let x = 0; x < state.world.n; x += step) {
-        const i = y * state.world.n + x;
-        if (!state.world.mask[i]) continue;
-        ctx.fillStyle = '#6ca86b';
-        ctx.fillRect(
-          Math.floor((x / state.world.n) * canvas.width),
-          Math.floor((y / state.world.n) * canvas.height),
-          cellW,
-          cellH,
-        );
-      }
-    }
-
-    if (state.world.islandInfos) {
-      ctx.font = '11px "VT323", monospace';
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
-      ctx.lineWidth = 2;
-      for (const island of state.world.islandInfos) {
-        const [mx, mz] = map(island.center.x, island.center.z);
-        const label = island.name.length > 16 ? `${island.name.slice(0, 16)}.` : island.name;
-        const ly = mz + 7;
-        ctx.strokeText(label, mx, ly);
-        ctx.fillText(label, mx, ly);
-      }
-    }
-
-    const nowMs = performance.now();
-    if (this.seenRound !== state.round || nowMs >= this.nextCycloneSampleAtMs) {
-      this.seenRound = state.round;
-      this.cycloneShown.x = state.cyclone.x;
-      this.cycloneShown.z = state.cyclone.z;
-      if (state.planes?.length) {
-        let nearest = state.planes[0];
-        let best = Infinity;
-        for (const p of state.planes) {
-          const d = Math.hypot(p.x - state.heli.pos.x, p.z - state.heli.pos.z);
-          if (d < best) {
-            best = d;
-            nearest = p;
-          }
-        }
-        this.planeShown.x = nearest.x;
-        this.planeShown.z = nearest.z;
-        this.planeShown.visible = true;
-      } else {
-        this.planeShown.visible = false;
-      }
-      this.nextCycloneSampleAtMs = nowMs + 3000;
-    }
-
-    const [cx, cz] = map(this.cycloneShown.x, this.cycloneShown.z);
-    this.drawCycloneIcon(cx, cz);
-    if (this.planeShown.visible) {
-      const [px, pz] = map(this.planeShown.x, this.planeShown.z);
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(px, pz, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(160, 0, 0, 0.9)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-    const [hx, hz] = map(state.heli.pos.x, state.heli.pos.z);
-    ctx.font = 'bold 12px "VT323", monospace';
+    ctx.lineWidth = 1.2;
+    const [sx, sy] = xy(storm);
+    const [hx, hy] = xy(heli);
+    circle(ctx, sx, sy, CONFIG.cyclone.mid * unit, '#eb55683d', '#ff8589bb');
+    circle(ctx, sx, sy, CONFIG.cyclone.near * unit, '#ec364e75');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.lineJoin = 'round';
+    const compact = canvas.clientWidth < 190;
+    const markers = [[sx, sy, 17], [hx, hy, compact ? 20 : 17], ...state.planes.map(p => [...xy(p), 11])];
+    const layoutKey = [north, compact, document.fonts.status, ...markers.flat().map(Math.round)].join('/');
+    if (this.layoutKey !== layoutKey) {
+      this.labels = labelLayout(ctx, this.world.islands, size, xy, compact, markers);
+      this.layoutKey = layoutKey;
+    }
+    ctx.strokeStyle = '#072536';
+    ctx.lineWidth = 5;
+    for (const label of this.labels) {
+      ctx.strokeText(label.name, label.x, label.y, label.width);
+      ctx.fillStyle = label.home ? '#ffc67d' : '#f7ffff';
+      ctx.fillText(label.name, label.x, label.y, label.width);
+    }
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(0.76, 0.76);
+    ctx.rotate(storm.t * storm.direction);
+    circle(ctx, 0, 0, 15, '#d63049');
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#fff2f0';
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, -2.8);
+      ctx.bezierCurveTo(9, -3, 10, 6, 4, 12);
+      ctx.stroke();
+      ctx.rotate(TAU / 3);
+    }
+    ctx.restore();
+
+    for (const p of state.planes) {
+      ctx.save();
+      ctx.translate(...xy(p));
+      ctx.scale(Math.sign(p.vx) * sign, 1);
+      ctx.fillStyle = '#ffafad';
+      ctx.fill(new Path2D('M-9 -4 L-5 -2 L-2 -2 L-5 -10 H-2 L3 -2 L10 0 L3 2 L-2 10 H-5 L-2 2 L-5 2 L-9 4 Z'));
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(heli.heading + (north ? 0 : Math.PI));
+    const r = compact ? 1.65 : 1.32;
+    ctx.scale(r, r);
     ctx.lineWidth = 2;
-    ctx.strokeText('H', hx, hz);
-    ctx.fillStyle = '#fff176';
-    ctx.fillText('H', hx, hz);
+    ctx.strokeStyle = '#082235';
+    ctx.fillStyle = '#ffffff';
+    const arrow = new Path2D('M0 -12 8 9 0 5 -8 9Z');
+    ctx.stroke(arrow);
+    ctx.fill(arrow);
+    ctx.restore();
   }
 }

@@ -1,16 +1,50 @@
+const flightCodes = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyR', 'KeyF',
+  'KeyL', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Space']);
+
 export class Input {
-  constructor(target = window) {
-    this.keys = new Set();
-    this.wheel = 0;
-    target.addEventListener('keydown', (e) => this.keys.add(e.code));
-    target.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    target.addEventListener('wheel', (e) => { this.wheel += Math.sign(e.deltaY); }, { passive: true });
+  held = new Set();
+  taps = new Set();
+  pointers = new Map();
+
+  constructor(active) {
+    window.addEventListener('keydown', e => {
+      if (!active() || !flightCodes.has(e.code) || e.altKey || e.ctrlKey || e.metaKey) return;
+      // Space must still brake after a button click. Focused buttons
+      // remain keyboard-operable with Enter while in flight.
+      e.preventDefault();
+      if (e.repeat) return;
+      this.held.add(e.code);
+      this.taps.add(e.code);
+    });
+    window.addEventListener('keyup', e => this.held.delete(e.code));
+    for (const button of document.querySelectorAll('[data-key]')) {
+      button.addEventListener('pointerdown', e => {
+        if (!active()) return;
+        e.preventDefault();
+        button.setPointerCapture(e.pointerId);
+        button.classList.add('held');
+        this.pointers.set(e.pointerId, button.dataset.key);
+        this.taps.add(button.dataset.key);
+      });
+      button.addEventListener('lostpointercapture', e => {
+        this.pointers.delete(e.pointerId);
+        button.classList.remove('held');
+      });
+      button.addEventListener('contextmenu', e => e.preventDefault());
+    }
   }
-  down(...codes) { return codes.some((c) => this.keys.has(c)); }
-  axis2D() {
-    const x = (this.down('KeyD', 'ArrowRight') ? 1 : 0) - (this.down('KeyA', 'ArrowLeft') ? 1 : 0);
-    const y = (this.down('KeyW', 'ArrowUp') ? 1 : 0) - (this.down('KeyS', 'ArrowDown') ? 1 : 0);
-    return { x, y };
+
+  down(...codes) {
+    return codes.some(code => this.held.has(code) || this.taps.has(code)
+      || (this.pointers.size && Array.from(this.pointers.values()).includes(code)));
   }
-  consumeWheel() { const w = this.wheel; this.wheel = 0; return w; }
+
+  pressed(code) { return this.taps.has(code); }
+  endTick() { this.taps.clear(); }
+  clear() {
+    this.taps.clear();
+    this.held.clear();
+    this.pointers.clear();
+    document.querySelectorAll('.held').forEach(button => button.classList.remove('held'));
+  }
 }
