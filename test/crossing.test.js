@@ -26,6 +26,22 @@ function crossing(world, end, aspect, bounds) {
   return longest;
 }
 
+test('the camera keeps its framing over changing terrain at a fixed altitude', () => {
+  for (const aspect of [4 / 3, 3 / 4]) {
+    const camera = new THREE.PerspectiveCamera(42, aspect, 0.25, 520);
+    const view = new CameraSystem();
+    const h = { x: -52, z: -110, alt: 9.04, height: 8, speed: 11.2, heading: 0 };
+    view.flight(camera, h, 2);
+    const y = camera.position.y;
+    const distance = camera.position.z - h.z;
+    h.height = 1;
+    h.z -= 20;
+    view.flight(camera, h, 2);
+    assert.ok(Math.abs(camera.position.y - y) < 1e-6);
+    assert.ok(Math.abs(camera.position.z - h.z - distance) < 1e-6);
+  }
+});
+
 test('open-ocean seeds have sustained sea-only views between home and other islands', () => {
   for (const seed of ['TEMPEST', 'ZXRESCUE', 'COVE', 'ZEPHYR']) {
     const w = generateWorld(seed);

@@ -10,17 +10,18 @@ export const CONFIG = {
   fuelInterval: 0.34,
   fixedDt: 1 / 60,
   maxAlt: 26,
-  // Skid clearances above the local terrain. Zero requests touchdown.
-  heights: [0, 3, 6, 10, 14, 18, 25],
+  // Skid altitudes above sea level. Zero requests touchdown.
+  heights: [0, 6, 8, 11, 16, 19, 25],
   clearance: 1.04, // skid height below the helicopter origin
   padHeight: 0.22,
   speedLevels: 5,
   speedStep: 5.6,
-  rotor: { blades: 4, idleRps: 0.28, hoverRps: 3, maxRps: 6 },
+  rotor: { blades: 4, idleRps: 0.28, hoverRps: 3, maxRps: 6, spinUp: 0.24 },
   turnDegPerSec: 104,
   rope: {
     sideOffset: 1.62, mountY: 0.55, hookHeight: { crate: 2.04, person: 2.12 },
     minHeight: 1.5, maxHeight: 7, crateRadius: 3.5, personRadius: 4.2,
+    previewMargin: 2, previewLength: 6.5,
     dropSpeed: 13, haulSpeed: 8, retractSpeed: 17,
   },
   plane: { radius: 4.6, altitudeBuffer: 1.8, warningDistance: 78 },

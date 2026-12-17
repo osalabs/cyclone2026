@@ -5,6 +5,18 @@ import { Model } from './Model.js';
 
 const cream = '#fff4d5', ink = '#17344c', gold = '#ffb82d', red = '#fa4c2d';
 
+export function createHook() {
+  // The origin is the eye where the sling meets the hook.
+  const m = new Model();
+  m.tube(ink, 0.1, 0.22, 0.16, [0, 0.64, 0]);
+  m.tube(gold, 0.22, 0.24, 0.38, [0, 0.37, 0]);
+  m.tube(ink, 0.235, 0.24, 0.1, [0, 0.38, 0]);
+  m.link(ink, 0.068, [0, 0.18, 0], [0, -0.06, 0]);
+  m.link(ink, 0.068, [-0.04, -0.06, 0], [0.17, -0.06, 0]);
+  m.link(ink, 0.068, [0.14, -0.06, 0], [0.19, 0.09, 0], 0.042);
+  return m.mesh();
+}
+
 export function createSling(kind) {
   const m = new Model();
   const h = CONFIG.rope.hookHeight[kind];

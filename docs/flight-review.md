@@ -1,6 +1,17 @@
-# Flight review · 16 December 2026
+# Flight review · 17 December 2026
 
-## Tablet flight and pickup review
+## Takeoff, rotor motion and shoreline flight
+
+The independent reviewer rated this revision **9.90/10**. Tests used the source build in Chrome and simulated flights. Device speaker latency, sustained frame rate and thumb comfort still need a physical iPad.
+
+- **Takeoff.** Chrome measured rotor output about 19 ms after Rise, while the skids stayed on the ground for about 229 ms. The pad stays quiet until the pilot requests takeoff, apart from fuel ticks.
+- **Blades.** The four plain blades replicate the apparent motion of commit `940bbe5` at 60 Hz. At speed 2, the old tail animation advanced almost exactly one blade spacing per frame. The new tail shows about 28° of movement per frame at 60 Hz and 34° in the opposite direction at 30 Hz.
+- **Altitude.** The flight model and camera now use altitude above sea level. All 690 calm shoreline crossings held constant altitude. A separate regression flies into the slope on Reef at level 2 and checks for a terrain crash. The reviewer found a rare roof just above the initial 15 m cruise level. Level 4 now gives 16 m of clearance above sea level.
+- **Winch.** An unloaded hook drops up to 6.5 m when within 2 m of the normal pickup area. Attachment still requires a close hover at the right clearance. A new cue tells the pilot when to climb. All 11,856 staged pickup attempts across 12 seeds succeeded, including 1,984 on sites at least 7 m above sea level. These checks measure pickup mechanics once the pilot has found the site.
+
+## Tablet flight and pickup review · 16 December 2026
+
+These results describe the earlier controls in commit `1e3ea8e`.
 
 The independent reviewer rated the revised flight controls **9.90/10** after retesting three fixes. The tests used Chrome touch emulation, synthetic flight inputs and Web Audio measurements. Safari performance, the feel of the controls in hand and sound through the iPad speakers still need a physical device.
 

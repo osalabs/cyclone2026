@@ -1,4 +1,3 @@
-import * as THREE from '../../vendor/three.module.min.js';
 import { CONFIG } from '../config.js';
 import { Model } from './Model.js';
 
@@ -74,37 +73,6 @@ function tail(m) {
   m.link(steel, 0.09, [-0.32, 0.86, -4.72], [0.29, 0.86, -4.72]);
 }
 
-// A faint trailing arc makes fast rotation readable even when the frame
-// rate approaches the blade-passage rate. The opaque blades stay sharp.
-function rotorSweep() {
-  const geometry = new THREE.BufferGeometry();
-  const points = [], colors = [], indices = [];
-  const shade = new THREE.Color(ink), tip = new THREE.Color(gold);
-  for (let i = 0; i < CONFIG.rotor.blades; i++) {
-    for (let j = 0; j <= 12; j++) {
-      const t = j / 12;
-      const angle = i * 2 * Math.PI / CONFIG.rotor.blades - t * 0.93;
-      const alpha = (1 - t) ** 1.5;
-      for (const r of [0.82, 4.42, 4.63]) {
-        const color = r > 4.42 ? tip : shade;
-        points.push(Math.cos(angle) * r, 0, -Math.sin(angle) * r);
-        colors.push(color.r, color.g, color.b, alpha);
-      }
-      if (!j) continue;
-      const k = points.length / 3 - 6;
-      for (const a of [k, k + 1]) indices.push(a, a + 1, a + 3, a + 1, a + 4, a + 3);
-    }
-  }
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
-  geometry.setIndex(indices);
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-    transparent: true, side: THREE.DoubleSide, vertexColors: true, depthWrite: false, fog: false,
-  }));
-  mesh.visible = false;
-  return mesh;
-}
-
 export function createHelicopter() {
   const m = new Model();
   shell(m);
@@ -129,15 +97,9 @@ export function createHelicopter() {
   const blades = new Model();
   for (let i = 0; i < CONFIG.rotor.blades; i++) {
     const a = i * 2 * Math.PI / CONFIG.rotor.blades;
-    const strip = (color, r, w, d) => blades.box(color, [w, 0.045, d], [Math.cos(a) * r, 0, -Math.sin(a) * r], [0, a, 0]);
-    strip(steel, 0.46, 0.7, 0.13);
-    strip(ink, 2.58, 3.78, 0.21);
-    strip(gold, 4.55, 0.18, 0.21);
-    if (!i) strip(white, 4.02, 0.59, 0.22);
+    blades.box(ink, [4.5, 0.04, 0.15], [Math.cos(a) * 2.38, 0, -Math.sin(a) * 2.38], [0, a, 0]);
   }
   const rotor = blades.mesh();
-  const sweep = rotorSweep();
-  rotor.add(sweep);
   rotor.position.set(0, 1.45, 0.14);
   const fan = new Model();
   for (let i = 0; i < 2; i++) {
@@ -149,7 +111,7 @@ export function createHelicopter() {
   tailRotor.position.set(0.27, 0.86, -4.72);
   body.add(rotor, tailRotor);
   for (const part of [body, rotor, tailRotor]) part.material.fog = false;
-  return { body, rotor, tailRotor, sweep };
+  return { body, rotor, tailRotor };
 }
 
 export function createPlane() {

@@ -13,7 +13,8 @@ export class CameraSystem {
   flight(camera, heli, dt) {
     const angle = this.tilt * Math.PI / 180;
     const sign = this.north ? 1 : -1;
-    const height = heli.height;
+    // Nearby land must not translate the camera or change the zoom.
+    const height = Math.max(0, heli.alt - CONFIG.clearance);
     const distance = (37 + height * 1.06) * Math.max(1, Math.min(1.42, 0.95 / camera.aspect));
     const portrait = camera.aspect < 0.85;
     const lead = clamp(heli.speed * 0.29, -6, 6) * (portrait ? 0.65 : 1);

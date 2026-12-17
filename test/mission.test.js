@@ -4,6 +4,7 @@ import { CONFIG } from '../src/config.js';
 import { createMission, stepMission } from '../src/systems/Mission.js';
 import { updatePlanes } from '../src/systems/PlaneSystem.js';
 import { updateStorm, stormPosition } from '../src/systems/CycloneSystem.js';
+import { updateRotor } from '../src/systems/HelicopterSystem.js';
 import { updateWinch } from '../src/systems/PickupSystem.js';
 import { surfaceAt } from '../src/world/Surface.js';
 import { pilotKey } from './pilot.js';
@@ -29,7 +30,7 @@ function hover(state, t, height = 5) {
   const surface = surfaceAt(state.world, t);
   Object.assign(state.heli, { x: t.x, z: t.z, alt: surface.y + CONFIG.clearance + height,
     height, landed: false, surface, level: 0, speed: 0, vertical: 0, brake: null,
-    lift: CONFIG.heights.findIndex(h => h >= height), liftInput: 0, winchHold: false });
+    lift: CONFIG.heights.findIndex(h => h + 1e-6 >= surface.y + height), liftInput: 0, winchHold: false, bypass: null });
 }
 
 test('five synchronized fuel ticks before takeoff, even with Rise held', () => {
@@ -39,7 +40,7 @@ test('five synchronized fuel ticks before takeoff, even with Rise held', () => {
   for (let i = 0; i < 102; i++) {
     const before = s.fuel;
     run(1, 'KeyR');
-    assert.equal(s.heli.rotorRps, CONFIG.rotor.idleRps);
+    assert.equal(s.heli.engineRps, CONFIG.rotor.idleRps);
     assert.ok(s.heli.rotorAngle > 0);
     assert.ok(s.heli.landed);
     if (before !== s.fuel) steps.push([s.fuel, s.sounds.shift()]);
@@ -49,11 +50,32 @@ test('five synchronized fuel ticks before takeoff, even with Rise held', () => {
   assert.deepEqual(steps, [20, 40, 60, 80, 100].map(value => [value, 'fuelTick']));
   assert.equal(s.status, 'ready');
   run(100, 'KeyR');
-  assert.ok(Math.abs(s.heli.rotorRps - CONFIG.rotor.hoverRps) < 0.001);
+  assert.ok(Math.abs(s.heli.engineRps - CONFIG.rotor.hoverRps) < 0.001);
   run(115, 'KeyW');
-  assert.ok(s.heli.rotorRps > CONFIG.rotor.hoverRps * 1.96);
+  assert.ok(s.heli.engineRps > CONFIG.rotor.hoverRps * 1.96);
   run(105, 'Space');
-  assert.ok(Math.abs(s.heli.rotorRps - CONFIG.rotor.hoverRps) < 0.001);
+  assert.ok(Math.abs(s.heli.engineRps - CONFIG.rotor.hoverRps) < 0.001);
+});
+
+test('plain blades match the old 60 Hz motion and the tail stays visible at 30 and 60 Hz', () => {
+  const s = createMission('rotors'), h = s.heli;
+  h.landed = false;
+  const frame = CONFIG.fixedDt;
+  // Four identical blades look the same after any number of quarter turns.
+  const visible = angle => Math.atan2(Math.sin(4 * angle), Math.cos(4 * angle)) / 4;
+  for (let gear = 0; gear <= 5; gear++) {
+    h.speed = gear * CONFIG.speedStep;
+    for (let i = 0; i < 120; i++) updateRotor(s, frame);
+    const main = h.rotorAngle, tail = h.tailAngle;
+    const legacy = 1.6 + Math.max(1, gear) * 0.22;
+    for (let n = 1; n <= 2; n++) {
+      updateRotor(s, frame);
+      const motion = visible(h.rotorAngle - main);
+      assert.ok(Math.abs(motion - visible(legacy * n)) < 1e-6);
+      assert.ok(Math.abs(visible(h.tailAngle - tail)) > 0.18, 'Tail at gear ' + gear);
+      if (n === 1) assert.equal(Math.sign(motion), gear < 4 ? 1 : -1);
+    }
+  }
 });
 
 test('tapping height moves one whole step, holding repeats, and idle never drifts', () => {
@@ -61,13 +83,18 @@ test('tapping height moves one whole step, holding repeats, and idle never drift
   run(110);
   const assertStep = index => {
     assert.equal(h.lift, index);
-    const altitude = Math.min(CONFIG.maxAlt, h.surface.y + CONFIG.clearance + CONFIG.heights[index]);
+    const altitude = Math.min(CONFIG.maxAlt, CONFIG.clearance + (CONFIG.heights[index] || h.surface.y));
     assert.ok(Math.abs(h.alt - altitude) < 1e-6);
   };
   for (let level = 1; level < CONFIG.heights.length; level++) {
     const before = h.alt;
     run(1, 'KeyR');
-    assert.ok(h.alt > before && h.alt - before < 0.2);
+    if (level === 1) {
+      assert.ok(h.spinUp && h.landed && h.engineRps > CONFIG.rotor.idleRps);
+      assert.equal(h.alt, before);
+      run(10);
+      assert.ok(h.landed && h.engineRps > 2 && h.alt === before);
+    } else assert.ok(h.alt > before && h.alt - before < 0.2);
     run(60);
     assertStep(level);
   }
@@ -78,10 +105,43 @@ test('tapping height moves one whole step, holding repeats, and idle never drift
     run(80);
     assertStep(level);
   }
-  assert.ok(h.landed && h.rotorRps < 0.31 && h.rotorRps > 0);
+  assert.ok(h.landed && h.engineRps < 0.31 && h.engineRps > 0);
   run(80, 'KeyR');
   run(30);
   assertStep(4);
+});
+
+test('a level 2 crossing holds altitude from open sea into the hillside on Reef', () => {
+  const s = createMission('TEMPEST'), run = controls(s);
+  const skids = CONFIG.heights[2];
+  hover(s, { x: -52, z: -110 }, skids);
+  const h = s.heli;
+  assert.equal(h.surface.land, false);
+  Object.assign(h, { heading: 0, level: 2, speed: 2 * CONFIG.speedStep });
+  let shore = false;
+  for (let i = 0; i < 300 && s.status === 'running'; i++) {
+    run(1);
+    if (h.surface.land && h.height > 0) shore = true;
+    assert.equal(h.alt, skids + CONFIG.clearance);
+  }
+  assert.ok(shore && h.surface.y >= skids);
+  assert.equal(s.reason, 'Terrain collision');
+});
+
+test('taking off from a high pad selects a clear step and waits for the motor again', () => {
+  const s = createMission('THUNDER'), run = controls(s);
+  const pad = s.world.helipads.find(p => p.y + CONFIG.padHeight > CONFIG.heights[1]);
+  hover(s, pad, 3);
+  run(1, 'KeyL');
+  run(125);
+  const ground = s.heli.alt;
+  assert.ok(s.heli.landed);
+  run(1, 'KeyR');
+  run(8);
+  assert.ok(s.heli.alt === ground && s.heli.engineRps > 2);
+  run(60);
+  assert.ok(!s.heli.landed && s.heli.lift > 1 && s.heli.alt > ground);
+  assert.equal(s.heli.alt, CONFIG.heights[s.heli.lift] + CONFIG.clearance);
 });
 
 test('one tap coasts into hover in both directions and yaw cannot redirect the glide', () => {
@@ -157,7 +217,7 @@ test('no clock on apron, tap and hold gears, brake, turn, reverse, land, refuel'
 
 test('the landing assist finishes its glide before dropping onto the pad', () => {
   const s = createMission('TEMPEST'), run = controls(s);
-  hover(s, s.world.base, 3);
+  hover(s, s.world.base, CONFIG.heights[1] - s.world.base.y - CONFIG.padHeight);
   const h = s.heli;
   Object.assign(h, { z: h.z + 8.38, heading: 0, level: 4, speed: 4 * CONFIG.speedStep });
   run(1, 'KeyL');
@@ -177,7 +237,7 @@ test('winch cancels cleanly on departure at either phase and awards each pickup 
       hover(s, site);
       for (let i = 0; i < 90 && s.rope.phase !== phase; i++) updateWinch(s, CONFIG.fixedDt);
       assert.equal(s.rope.phase, phase);
-      s.heli.x += 6;
+      s.heli.x += 8;
       for (let i = 0; i < 60; i++) updateWinch(s, CONFIG.fixedDt);
       assert.equal(s.rope.phase, 'idle');
       assert.deepEqual(site, original);
@@ -185,7 +245,8 @@ test('winch cancels cleanly on departure at either phase and awards each pickup 
     for (const height of [1, 8]) {
       hover(s, site, height);
       updateWinch(s, CONFIG.fixedDt);
-      assert.equal(s.rope.phase, 'idle');
+      assert.equal(s.rope.phase, height === 8 ? 'preview' : 'idle');
+      assert.equal(s.rope.target, null);
     }
     hover(s, site, 6);
     s.heli.x += site.kind === 'crate' ? 3.4 : 4;
@@ -197,7 +258,7 @@ test('winch cancels cleanly on departure at either phase and awards each pickup 
   assert.equal(s.refugeesSaved, 1);
 });
 
-test('the cable waits until the approach has braked to hover speed', () => {
+test('passing over an unsaved site lowers an empty hook and attachment waits for hover', () => {
   const s = createMission('ZXRESCUE');
   for (const site of [s.world.crates[0], s.world.refugees[0]]) {
     for (const level of [-5, -2, -1, 1, 2, 5]) {
@@ -206,12 +267,14 @@ test('the cable waits until the approach has braked to hover speed', () => {
       for (let i = -50; i <= 50; i++) {
         s.heli.z = site.z + i / 10;
         updateWinch(s, CONFIG.fixedDt);
-        assert.equal(s.rope.phase, 'idle');
+        assert.equal(s.rope.phase, 'preview');
+        assert.ok(s.rope.length > 0 && !s.rope.target);
       }
       assert.equal(s.sounds.length, 0);
       assert.ok(!site.saved);
     }
-    hover(s, site, 3);
+    const lift = CONFIG.heights.findIndex(height => height >= site.y + 2);
+    hover(s, site, CONFIG.heights[lift] - site.y);
     Object.assign(s.heli, { level: 2, speed: 11.2 });
     controls(s)(120, 'Space');
     assert.ok(site.saved);
@@ -220,11 +283,31 @@ test('the cable waits until the approach has braked to hover speed', () => {
   }
 });
 
+test('a nearby high pass previews a vertical hook, retracts and never attaches', () => {
+  const s = createMission('TEMPEST');
+  for (const site of [s.world.crates[0], s.world.refugees[0]]) {
+    hover(s, site, CONFIG.heights[5] - site.y);
+    const h = s.heli;
+    h.x += (site.kind === 'crate' ? CONFIG.rope.crateRadius : CONFIG.rope.personRadius) + 1;
+    const run = controls(s);
+    run(60);
+    assert.equal(s.rope.phase, 'preview');
+    assert.equal(s.rope.target, null);
+    assert.deepEqual(s.rope.offset, { x: 0, y: -CONFIG.rope.previewLength, z: 0 });
+    h.x += 3;
+    run(1);
+    assert.equal(s.rope.phase, 'retract');
+    run(40);
+    assert.equal(s.rope.phase, 'idle');
+    assert.ok(!site.saved && !s.score && !s.sounds.length);
+  }
+});
+
 test('first gear settles over both pickup types from either direction at either low step', () => {
   for (const lift of [1, 2]) for (const level of [-1, 1]) {
     const s = createMission('TEMPEST');
-    for (const site of [s.world.crates[0], s.world.refugees[0]]) {
-      hover(s, site, CONFIG.heights[lift]);
+    for (const site of [s.world.crates[1], s.world.refugees[0]]) {
+      hover(s, site, CONFIG.heights[lift] - site.y);
       const h = s.heli;
       Object.assign(h, { z: site.z + level * 4.5, x: site.x + 2, heading: 0,
         level, speed: level * CONFIG.speedStep });
@@ -240,7 +323,7 @@ test('first gear settles over both pickup types from either direction at either 
 test('a grazing approach retains the site through the last fraction of the glide', () => {
   const s = createMission('TEMPEST');
   for (const site of [s.world.crates[0], s.world.refugees[0]]) {
-    hover(s, site, 6);
+    hover(s, site, CONFIG.heights[2] - site.y);
     const radius = site.kind === 'crate' ? CONFIG.rope.crateRadius : CONFIG.rope.personRadius;
     Object.assign(s.heli, { x: site.x + radius * 0.999, z: site.z + 1, heading: 0, level: 1, speed: CONFIG.speedStep });
     controls(s)(180);
@@ -249,10 +332,10 @@ test('a grazing approach retains the site through the last fraction of the glide
 });
 
 test('fast passes, high passes and intentional departures leave cargo on the ground', () => {
-  for (const [level, lift] of [[2, 2], [1, 3], [0, 2]]) {
+  for (const [level, lift] of [[2, 2], [1, 4], [0, 2]]) {
     const s = createMission('TEMPEST'), run = controls(s);
     const site = s.world.crates[0];
-    hover(s, site, CONFIG.heights[lift]);
+    hover(s, site, CONFIG.heights[lift] - site.y);
     Object.assign(s.heli, { level, speed: level * CONFIG.speedStep, heading: 0 });
     if (!level) {
       run(12);
@@ -276,7 +359,7 @@ test('holding Lower at the bottom of either lift envelope cannot sink through it
       assert.ok(site.saved && !s.heli.landed);
       assert.ok(s.heli.height >= CONFIG.rope.minHeight - 1e-6);
       run(2);
-      run(80, 'KeyF');
+      run(130, 'KeyF');
       assert.ok(s.heli.landed);
     }
   }

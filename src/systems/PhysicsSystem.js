@@ -37,7 +37,7 @@ export function resolveFlight(state, dt) {
 
   if (h.height > 0.001) return;
   if (!h.surface.land) return 'Sea impact';
-  if (Math.abs(h.speed) > 2.5) return 'Terrain collision';
+  if (h.lift || Math.abs(h.speed) > 2.5) return 'Terrain collision';
   if ((state.previousAlt - h.alt) / dt > 8.5) return 'Hard landing';
   Object.assign(h, { landed: true, landing: false,
     speed: 0, level: 0, pitch: 0, roll: 0, vertical: 0, throttle: 0, brake: null,

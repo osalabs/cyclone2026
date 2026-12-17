@@ -5,7 +5,7 @@ import { disposeGroup } from '../engine/Renderer.js';
 import { clamp, distance, lerp } from '../systems/utils.js';
 import { buildTerrain, createSky } from './TerrainMesh.js';
 import { createHelicopter, createPlane } from './Aircraft.js';
-import { createBuilding, createPad, createCrate, createPerson, createSling, treeModel } from './Entities.js';
+import { createBuilding, createPad, createCrate, createHook, createPerson, createSling, treeModel } from './Entities.js';
 import { instances } from './Model.js';
 
 const up = new THREE.Vector3(0, 1, 0);
@@ -18,8 +18,8 @@ export class FlightScene {
   aircraft = createHelicopter();
   sky = createSky('sky');
   reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  cable = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 1, 6), new THREE.MeshBasicMaterial({ color: '#122334' }));
-  hook = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.25, 8), new THREE.MeshLambertMaterial({ color: '#ffb82d' }));
+  cable = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.074, 1, 6), new THREE.MeshBasicMaterial({ color: '#122334' }));
+  hook = createHook();
   slings = { crate: createSling('crate'), person: createSling('person') };
   trees = [];
   planes = [];
@@ -82,28 +82,24 @@ export class FlightScene {
     if (rope.length) {
       anchor.set(-CONFIG.rope.sideOffset, CONFIG.rope.mountY, 0);
       this.aircraft.body.localToWorld(anchor);
-      if (rope.phase === 'retract') {
-        tip.copy(rope.release).setLength(rope.length).add(anchor);
+      if (rope.phase !== 'haul') {
+        tip.copy(rope.offset).add(anchor);
         tip.y = Math.max(tip.y, surfaceAt(world, tip).y + 0.13);
       }
     }
     for (const { body, arms, site, crate } of this.rescues) {
       body.visible = !site.saved;
       if (site.saved) continue;
-      const engaged = rope.target === site;
-      const lifting = engaged && rope.phase === 'haul';
+      const lifting = rope.target === site && rope.phase === 'haul';
       body.position.set(site.x, site.y, site.z);
-      if (engaged) {
+      if (lifting) {
         const height = CONFIG.rope.hookHeight[site.kind];
         tip.set(site.x, site.y + height, site.z);
-        if (rope.phase === 'drop') tip.lerp(anchor, 1 - clamp(rope.length / tip.distanceTo(anchor)));
-        else {
-          tip.x = lerp(anchor.x, tip.x, rope.swing);
-          tip.z = lerp(anchor.z, tip.z, rope.swing);
-          tip.y = lerp(tip.y, anchor.y, rope.progress);
-          body.position.copy(tip);
-          body.position.y -= height;
-        }
+        tip.x = lerp(anchor.x, tip.x, rope.swing);
+        tip.z = lerp(anchor.z, tip.z, rope.swing);
+        tip.y = lerp(tip.y, anchor.y, rope.progress);
+        body.position.copy(tip);
+        body.position.y -= height;
       }
       if (!crate) {
         const phase = t * 5.7 + site.x;
@@ -121,6 +117,7 @@ export class FlightScene {
     cable.visible = hook.visible = !!rope.length;
     if (cable.visible) {
       hook.position.copy(tip);
+      hook.scale.setScalar(Math.min(1, rope.length / 0.73));
       cable.position.copy(anchor).lerp(tip, 0.5);
       cable.scale.y = tip.distanceTo(anchor);
       cable.quaternion.setFromUnitVectors(up, tip.sub(anchor).normalize());
@@ -144,12 +141,10 @@ export class FlightScene {
   }
 
   fly(state, dt) {
-    const { body, rotor, tailRotor, sweep } = this.aircraft;
+    const { body, rotor, tailRotor } = this.aircraft;
     const { heli: h, elapsed: t, turbulence, crashTime: time } = state;
     rotor.rotation.y = h.rotorAngle;
-    sweep.visible = h.rotorRps > CONFIG.rotor.idleRps + 0.1;
-    sweep.material.opacity = 0.55 * clamp(h.rotorRps / CONFIG.rotor.maxRps) ** 1.3;
-    tailRotor.rotation.x = h.rotorAngle * 3.6;
+    tailRotor.rotation.x = h.tailAngle;
     // Keep the camera steady while short, uneven gusts buffet the airframe.
     const force = time ? 0 : turbulence * (this.reducedMotion.matches ? 0.15 : 1);
     const jolt = force * (Math.sin(29 * t) + 0.45 * Math.sin(46 * t));

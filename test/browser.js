@@ -169,7 +169,7 @@ async function checkNoPickupRings(page) {
 }
 
 async function checkCanceledLift(page) {
-  // Cancel an oblique pickup at minimum clearance just after attachment.
+  // Cancel an oblique pickup at the first eligible step after attachment.
   const passed = await page.evaluate(async () => {
     const { CONFIG } = await import('/src/config.js');
     const { surfaceAt } = await import('/src/world/Surface.js');
@@ -177,8 +177,9 @@ async function checkCanceledLift(page) {
     const { cable, hook } = qa.scene;
     for (const site of [world.crates[0], world.refugees[0]]) {
       const radius = site.kind === 'crate' ? CONFIG.rope.crateRadius : CONFIG.rope.personRadius;
+      const lift = CONFIG.heights.findIndex(altitude => altitude >= site.y + CONFIG.rope.minHeight);
       Object.assign(heli, { x: site.x + radius - 0.08, z: site.z, heading: 0,
-        alt: site.y + CONFIG.clearance + CONFIG.rope.minHeight, lift: 1, level: 0, speed: 0, vertical: 0 });
+        alt: CONFIG.heights[lift] + CONFIG.clearance, lift, level: 0, speed: 0, vertical: 0 });
       for (let i = 0; i < 45 && rope.phase !== 'haul'; i++) tick();
       draw();
       if (rope.phase !== 'haul' || !hook.visible) return false;
@@ -231,7 +232,24 @@ async function desktop(page) {
     draw();
     return Math.abs(qa.scene.aircraft.rotor.rotation.y - before) > 0.3 && qa.audio.heli.master.gain.value === 0;
   }), 'Spinning silently on the pad');
-  await key(page, 'r', 90);
+  await page.keyboard.down('r');
+  await page.evaluate(() => { tick(8); draw(); });
+  const beforeTakeoff = await page.evaluate(async () => {
+    const { ctx, heli } = qa.audio;
+    const probe = ctx.createAnalyser();
+    probe.fftSize = 4096;
+    heli.master.connect(probe);
+    const samples = new Float32Array(probe.fftSize);
+    await new Promise(resolve => setTimeout(resolve, 160));
+    probe.getFloatTimeDomainData(samples);
+    heli.master.disconnect(probe);
+    return { grounded: qa.state.heli.landed && qa.state.heli.height === 0,
+      rms: Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length) };
+  });
+  console.log('Before liftoff', beforeTakeoff);
+  assert.ok(beforeTakeoff.grounded && beforeTakeoff.rms > 0.01);
+  await page.evaluate(() => { tick(82); draw(); });
+  await page.keyboard.up('r');
   await shot(page, 'flight');
   await checkRotor(page);
   // Take the westward crossing on the default seed at cruising height.
@@ -444,7 +462,7 @@ async function tablet(page) {
   await page.evaluate(() => {
     const { heli, world } = qa.state;
     const site = world.crates[0];
-    Object.assign(heli, { x: site.x, z: site.z, alt: site.y + 15.04, heading: -Math.PI / 2, level: 1, speed: 5.6 });
+    Object.assign(heli, { x: site.x, z: site.z, alt: 17.04, heading: -Math.PI / 2, level: 1, speed: 5.6 });
     qa.renderer.view.initialized = false;
   });
   await page.tap('[data-key=Space]');
@@ -460,20 +478,39 @@ async function tablet(page) {
     return direction.y === 1 && direction.x === 0 && direction.z === 0;
   }), 'The ground shadow must stay directly beneath the skids');
   assert.match(await page.innerText('#guide'), /Lower/);
+  assert.ok(await page.evaluate(() => {
+    const { rope, heli } = qa.state;
+    const { cable, hook, slings } = qa.scene;
+    return rope.phase === 'preview' && !rope.target && rope.length > 5 &&
+      cable.visible && hook.visible && !slings.crate.visible && !slings.person.visible &&
+      hook.position.y < heli.alt - 4 && hook.position.y > heli.surface.y;
+  }), 'The empty hook hangs below a high hover without connecting to the pickup');
   for (const [width, height] of [[768, 1024], [820, 1180], [1180, 820], [1024, 768]]) {
     await page.setViewportSize({ width, height });
     await shot(page, 'ipad-' + width);
     await checkLayout(page, hud);
   }
   await send('touchStart', await point('KeyF', 1));
-  await page.evaluate(() => { tick(78); draw(0.35); });
+  await page.evaluate(() => { tick(46); draw(0.35); });
   await shot(page, 'ipad-winch');
   assert.match(await page.innerText('#guide'), /Lifting crate/);
   await page.evaluate(() => { tick(100); draw(0.35); });
   await send('touchEnd');
-  assert.equal(await page.innerText('#alt'), '2');
+  assert.equal(await page.innerText('#alt'), '3'); // Elevated clearing on Gull
   assert.equal(await page.locator('#cargo .aboard').count(), 1);
   await shot(page, 'ipad-collected');
+  // The ridge on Reef is so high that level 2 is below winch clearance.
+  await page.evaluate(() => {
+    const { heli, world } = qa.state;
+    const site = world.refugees.find(p => p.y > 7 && p.y < 8);
+    Object.assign(heli, { x: site.x, z: site.z, alt: 9.04, lift: 2 });
+    tick(6);
+    draw(0.4);
+  });
+  assert.match(await page.innerText('#guide'), /Too low.*Rise/);
+  await page.tap('[data-key=KeyR]');
+  await page.evaluate(() => { tick(130); draw(0.4); });
+  assert.equal(await page.innerText('#rescued'), '1');
   await session.detach();
 }
 

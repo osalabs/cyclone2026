@@ -25,6 +25,7 @@ function guide(state) {
   if (status === 'complete' || status === 'lost') return '';
   if (status === 'crashed') return state.reason + (state.lives ? ' · Returning to base' : '');
   if (status === 'ready') return 'Hold R to climb to level 4';
+  if (h.spinUp) return 'Rotors starting';
   if (h.landed) {
     if (state.cratesCollected === CONFIG.crateCount && h.surface.pad === state.world.base) return 'Lift off with R · Land again to finish';
     if (state.refueling) return 'Refueling · ' + Math.ceil(state.fuel) + '%';
@@ -33,7 +34,14 @@ function guide(state) {
   if (h.brake) return h.landing ? 'Braking to land · R to cancel' : 'Slowing to hover';
   if (h.landing) return 'Landing · R to cancel';
   if (rope.target) return rope.phase === 'drop' ? 'Lowering winch · Hold position' : 'Lifting ' + (rope.target.kind === 'crate' ? 'crate' : 'survivor') + ' · Hold position';
-  if (!h.level && h.lift > 2 && siteBelow(state)) return 'Shadow aligned · Hold F to winch';
+  if (h.height < CONFIG.rope.minHeight && siteBelow(state)) return 'Too low · Tap R to winch';
+  if (rope.phase === 'preview') {
+    if (h.level) return 'Space to hover over pickup';
+    const site = siteBelow(state);
+    if (!site) return 'Center the shadow on the pickup';
+    if (h.alt - CONFIG.clearance - site.y > CONFIG.rope.maxHeight) return 'Shadow aligned · Hold F to winch';
+    return 'Hold position for winch';
+  }
   if (state.noticeTime > 0) return state.notice;
   const home = state.cratesCollected === CONFIG.crateCount;
   if (h.surface.pad && (home ? h.surface.pad === state.world.base : state.fuel < 80) && h.vertical < 0.1) {

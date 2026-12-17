@@ -29,22 +29,22 @@ export async function replayTouchFlight(page, shot) {
   }
 
   // Search both sides of Ember, then cross to the western fuel stop.
-  await fly('t110 r82 t18 a12 w70 t346 b53 v a41 w25 t47 b33 f50 v t26');
+  await fly('t110 r82 t18 a12 w70 t346 b53 v a41 w25 t47 b33 f33 v t7');
   await shot(page, 'touch-rescue');
   assert.match(await page.innerText('#guide'), /Lifting survivor/);
-  await fly('t53 r40 d59 w27 t120 b33 a71 w7 t103 b26');
+  await fly('t89 r40 d59 w27 t120 b33 a71 w7 t103 b26');
   assert.equal(await page.innerText('#rescued'), '1');
   await shot(page, 'touch-approach');
-  await fly('f50 t26');
+  await fly('f42 t17');
   await shot(page, 'touch-winch');
   assert.match(await page.innerText('#guide'), /Lifting crate/);
-  await fly('t53 r41 d76 w55 t178 b46 a24 w28 t85 b33 w26 t49 b33 v a20 w43 t236 b40');
+  await fly('t70 r41 d76 w55 t178 b46 a24 w28 t85 b33 w26 t49 b33 v a20 w43 t236 b40');
   assert.equal(await page.innerText('#crates'), '1/5');
   assert.equal(await page.locator('#cargo .aboard').count(), 1);
-  await fly('w28 t164 b33 f76');
+  await fly('w28 t164 b33 f67');
   await shot(page, 'touch-winch-south');
   assert.match(await page.innerText('#guide'), /Lifting crate/);
-  await fly('t60 r41 v a91 w27 t63 b33 f210');
+  await fly('t69 r41 v a91 w27 t63 b33 f210');
   assert.equal(await page.innerText('#crates'), '2/5');
   assert.equal(await page.innerText('#location'), 'Fern');
   assert.equal(await page.innerText('#fuel'), '100%');

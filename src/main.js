@@ -187,7 +187,7 @@ function update() {
 
 function mixAudio() {
   const { heli, turbulence, rope, nearestPlane: p } = state;
-  audio.setHelicopterRotor({ rps: heli.landed ? 0 : heli.rotorRps, load: Number(!!rope.target) });
+  audio.setHelicopterRotor({ rps: heli.landed && !heli.spinUp ? 0 : heli.engineRps, load: Number(!!rope.target) });
   audio.setPickupWinch(rope.target ? (rope.target.kind === 'person' ? 'refugee' : 'crate') : null, 1 - rope.progress);
   audio.setCycloneBuffet(turbulence);
   audio.setAircraftFlyby(p?.distance, p ? (p.x - heli.x) * (renderer.view.north ? 1 : -1) : 0, Math.abs(p?.vx ?? 0));
@@ -197,9 +197,9 @@ function render(dt) {
   const menu = mode === 'title' || mode === 'help';
   if (!dirty && mode !== 'play' && (mode !== 'title' || reducedMotion.matches)) return;
   if (menu && !reducedMotion.matches) titleTime += dt;
+  if (mode === 'play') mixAudio();
   scene.draw(state, dt, menu ? titleTime : null, mode === 'preview' ? orbit : null);
   if (!get('hud').hidden) hud.draw(state, renderer);
-  if (mode === 'play') mixAudio();
   dirty = false;
 }
 

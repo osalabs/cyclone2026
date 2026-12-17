@@ -8,24 +8,36 @@ export function spawnHelicopter(world) {
   return {
     x: pad.x, z: pad.z, alt: surface.y + CONFIG.clearance,
     heading: -Math.PI / 2, speed: 0, level: 0, vertical: 0,
-    rotorRps: CONFIG.rotor.idleRps, rotorAngle: 0,
+    engineRps: CONFIG.rotor.idleRps, rotorAngle: 0, tailAngle: 0, spinUp: 0,
     lift: 0, liftInput: 0, liftRepeat: 0, brake: null, bypass: null,
     throttle: 0, repeat: 0, pitch: 0, roll: 0, surface,
     landed: true, landing: false, winchHold: false, height: 0,
   };
 }
 
-// Both the Web Audio blade beat and the rendered rotor use this shaft
-// speed. The signed travel speed only affects the magnitude of the load.
 export function updateRotor(state, dt) {
   const { heli: h, turbulence, elapsed } = state;
+  const { blades, idleRps, hoverRps, maxRps } = CONFIG.rotor;
   const fraction = clamp(Math.abs(h.speed) / (CONFIG.speedStep * CONFIG.speedLevels));
   const wobble = 1 + turbulence * (0.13 * Math.sin(elapsed * 24) + 0.06 * Math.sin(elapsed * 39));
-  const cruise = lerp(CONFIG.rotor.hoverRps, CONFIG.rotor.maxRps, fraction);
-  const target = state.status === 'crashed' ? 0 : h.landed ? CONFIG.rotor.idleRps : cruise * wobble;
-  h.rotorRps = lerp(h.rotorRps, target, 1 - Math.exp(-dt * (target ? 10 : 5)));
-  if (h.rotorRps < 0.01) h.rotorRps = 0;
-  h.rotorAngle = (h.rotorAngle + h.rotorRps * TAU * dt) % (5 * TAU);
+  const cruise = lerp(hoverRps, maxRps, fraction);
+  const idle = h.landed && !h.spinUp;
+  const target = state.status === 'crashed' ? 0 : idle ? idleRps : cruise * wobble;
+  h.engineRps = lerp(h.engineRps, target, 1 - Math.exp(-dt * (target ? 10 : 5)));
+  if (h.engineRps < 0.01) h.engineRps = 0;
+
+  // Four identical blades repeat every quarter-turn. Subtract that whole
+  // interval from the old 60 Hz angular step to retain its apparent motion.
+  const power = clamp((h.engineRps - hoverRps) / (maxRps - hoverRps));
+  const gear = Math.max(1, power * CONFIG.speedLevels);
+  const spin = (1.6 + gear * 0.22 - TAU / blades) * 60;
+  const spool = clamp((h.engineRps - idleRps) / (hoverRps - idleRps));
+  const slow = Math.min(h.engineRps, idleRps) * TAU;
+  h.rotorAngle = (h.rotorAngle + lerp(slow, spin, spool) * dt) % TAU;
+  // A fixed shaft ratio used to put the tail at 15 turns/s in second
+  // gear, making its four blades appear stationary at both 30 and 60 Hz.
+  const tailSpin = lerp(18.5, 21.5, power) * TAU;
+  h.tailAngle = (h.tailAngle + lerp(slow * 3.8, tailSpin, spool) * dt) % TAU;
 }
 
 // Hover removes thrust immediately, but the aircraft keeps its momentum.
@@ -57,32 +69,43 @@ function selectHeight(h, direction, dt) {
   h.liftRepeat -= dt;
   if (direction && (direction !== h.liftInput || h.liftRepeat <= 0)) {
     h.lift = clamp(h.lift + direction, 0, CONFIG.heights.length - 1);
+    // Higher pads may already be above the first one or two steps.
+    if (direction > 0 && h.landed) {
+      while (h.lift < CONFIG.heights.length - 1 && CONFIG.heights[h.lift] < h.surface.y + CONFIG.rope.minHeight) h.lift++;
+    }
+    if (direction < 0 && CONFIG.heights[h.lift] <= h.surface.y) h.lift = 0;
     h.liftRepeat = 0.36;
   }
   h.liftInput = direction;
 }
 
-function approach(state, vertical, throttle) {
+function approach(state, vertical, throttle, previousLift) {
   const { heli: h, rope } = state;
   const site = siteBelow(state);
   rope.approach = null;
   if (h.bypass !== site) h.bypass = null;
   if (vertical >= 0 || throttle || h.landing) h.winchHold = false;
-  if (!site || vertical > 0 || h.lift > 2) return;
+  if (!site || vertical > 0) return;
   // A deliberate departure from a lift must work even in first gear.
   if (throttle && (rope.target || h.brake)) h.bypass = site;
   if (h.bypass || throttle || Math.abs(h.level) > 1 || Math.abs(h.speed) > CONFIG.speedStep + 0.1) return;
+  // Capture the first reachable step on the way down. A high island
+  // can put a site within winch reach at a higher flight level.
+  const inRange = level => {
+    const clearance = CONFIG.heights[level] - site.y;
+    return clearance >= CONFIG.rope.minHeight && clearance <= CONFIG.rope.maxHeight;
+  };
+  if (vertical < 0 && inRange(previousLift)) h.lift = previousLift;
+  if (!inRange(h.lift)) return;
   if (h.level || h.brake) rope.approach = site;
   h.level = 0;
   if (vertical < 0) h.winchHold = true;
-  h.lift = Math.max(1, h.lift);
 }
 
 function changeHeight(h, turbulence, dt) {
-  const target = Math.min(CONFIG.maxAlt, h.surface.y + CONFIG.clearance + CONFIG.heights[h.lift]);
+  const skids = h.lift ? CONFIG.heights[h.lift] : h.surface.y;
+  const target = Math.min(CONFIG.maxAlt, skids + CONFIG.clearance);
   const gap = target - h.alt;
-  // Follow the relief at a limited rate. Fast approaches can still hit a
-  // hillside, and a strong downdraft can overpower the climb.
   const climb = 11 * (1 - 0.72 * turbulence);
   const descent = h.height < 4 && h.surface.land ? 5 : 10;
   const delta = clamp(gap, -descent * dt, climb * dt);
@@ -95,8 +118,18 @@ export function fly(state, input, dt) {
   const turn = Number(input.down('KeyD', 'ArrowRight')) - Number(input.down('KeyA', 'ArrowLeft'));
   const vertical = Number(input.down('KeyR')) - Number(input.down('KeyF'));
   const throttle = Number(input.down('KeyW', 'ArrowUp')) - Number(input.down('KeyS', 'ArrowDown'));
-  if (h.landed) {
+  if (h.landed && !h.spinUp) {
     if (vertical <= 0 || state.fuel <= 0) return;
+    h.spinUp = CONFIG.rotor.spinUp;
+  }
+  const previousLift = h.lift;
+  if (input.pressed('KeyR') || input.pressed('KeyF')) h.liftInput = 0;
+  selectHeight(h, h.winchHold && vertical < 0 ? 0 : vertical, dt);
+  if (h.landed) {
+    // A tap queues the whole step. The engine starts while the skids
+    // are still planted, even when the pilot releases Rise immediately.
+    h.spinUp = h.lift ? Math.max(0, h.spinUp - dt) : 0;
+    if (!h.lift || h.spinUp) return;
     h.landed = false;
   }
 
@@ -113,11 +146,9 @@ export function fly(state, input, dt) {
     h.repeat = h.throttle === throttle ? 0.19 : 0.36;
   }
   h.throttle = throttle;
-  if (input.pressed('KeyR') || input.pressed('KeyF')) h.liftInput = 0;
   // Assisted landing finishes the flare before committing to touchdown.
   if (h.landing) h.lift = h.speed ? Math.max(1, h.lift) : 0;
-  else selectHeight(h, h.winchHold && vertical < 0 ? 0 : vertical, dt);
-  approach(state, vertical, throttle);
+  approach(state, vertical, throttle, previousLift);
   travel(h, dt);
   changeHeight(h, state.turbulence, dt);
   // The nose points along local +Z, so positive roll lowers the right

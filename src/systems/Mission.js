@@ -8,7 +8,8 @@ import { updateWinch } from './PickupSystem.js';
 import { updatePlanes } from './PlaneSystem.js';
 
 function emptyRope() {
-  return { phase: 'idle', length: 0, target: null, approach: null, progress: 0, swing: 0 };
+  return { phase: 'idle', length: 0, offset: { x: 0, y: 0, z: 0 },
+    target: null, approach: null, progress: 0, swing: 0 };
 }
 
 export function createMission(seed, previous) {
