@@ -187,7 +187,7 @@ function update() {
 
 function mixAudio() {
   const { heli, turbulence, rope, nearestPlane: p } = state;
-  audio.setHelicopterRotor({ rps: heli.rotorRps, load: Number(!!rope.target) });
+  audio.setHelicopterRotor({ rps: heli.landed ? 0 : heli.rotorRps, load: Number(!!rope.target) });
   audio.setPickupWinch(rope.target ? (rope.target.kind === 'person' ? 'refugee' : 'crate') : null, 1 - rope.progress);
   audio.setCycloneBuffet(turbulence);
   audio.setAircraftFlyby(p?.distance, p ? (p.x - heli.x) * (renderer.view.north ? 1 : -1) : 0, Math.abs(p?.vx ?? 0));

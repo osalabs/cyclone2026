@@ -22,21 +22,41 @@ export class Input {
         if (!active()) return;
         e.preventDefault();
         button.setPointerCapture(e.pointerId);
-        button.classList.add('held');
-        this.pointers.set(e.pointerId, button.dataset.key);
-        this.taps.add(button.dataset.key);
+        this.hold(e.pointerId, button);
       });
-      button.addEventListener('lostpointercapture', e => {
-        this.pointers.delete(e.pointerId);
-        button.classList.remove('held');
+      button.addEventListener('pointermove', e => {
+        if (!this.pointers.has(e.pointerId) || button.dataset.key === 'Space') return;
+        // Slide between directions without lifting the thumb. Crossing
+        // the center releases steering. Only a direct tap applies Hover.
+        const next = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-key]');
+        const valid = next?.parentNode === button.parentNode && next.dataset.key !== 'Space';
+        this.hold(e.pointerId, valid ? next : null);
       });
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+        button.addEventListener(type, e => this.release(e.pointerId));
+      }
       button.addEventListener('contextmenu', e => e.preventDefault());
     }
   }
 
+  hold(id, button) {
+    if (this.pointers.get(id) === button) return;
+    this.release(id);
+    this.pointers.set(id, button);
+    if (!button) return;
+    button.classList.add('held');
+    this.taps.add(button.dataset.key);
+  }
+
+  release(id) {
+    const button = this.pointers.get(id);
+    this.pointers.delete(id);
+    if (button && !Array.from(this.pointers.values()).includes(button)) button.classList.remove('held');
+  }
+
   down(...codes) {
-    return codes.some(code => this.held.has(code) || this.taps.has(code)
-      || (this.pointers.size && Array.from(this.pointers.values()).includes(code)));
+    for (const button of this.pointers.values()) if (button && codes.includes(button.dataset.key)) return true;
+    return codes.some(code => this.held.has(code) || this.taps.has(code));
   }
 
   pressed(code) { return this.taps.has(code); }

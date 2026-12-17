@@ -147,8 +147,8 @@ export class FlightScene {
     const { body, rotor, tailRotor, sweep } = this.aircraft;
     const { heli: h, elapsed: t, turbulence, crashTime: time } = state;
     rotor.rotation.y = h.rotorAngle;
-    sweep.visible = h.rotorRps > 0.3;
-    sweep.material.opacity = 0.34 * clamp(h.rotorRps / CONFIG.rotor.maxRps) ** 2;
+    sweep.visible = h.rotorRps > CONFIG.rotor.idleRps + 0.1;
+    sweep.material.opacity = 0.55 * clamp(h.rotorRps / CONFIG.rotor.maxRps) ** 1.3;
     tailRotor.rotation.x = h.rotorAngle * 3.6;
     // Keep the camera steady while short, uneven gusts buffet the airframe.
     const force = time ? 0 : turbulence * (this.reducedMotion.matches ? 0.15 : 1);

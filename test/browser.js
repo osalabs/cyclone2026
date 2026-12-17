@@ -33,7 +33,7 @@ async function openPage(touch = false) {
       return route.fulfill({ contentType: 'text/javascript', body: `
         export function startLoop(update, render) {
           window.tick = (n = 1) => { while (n-- > 0) update(); };
-          window.draw = () => render(1/30);
+          window.draw = (dt = 1/30) => render(dt);
         }` });
     }
     if (file === 'src/main.js') {
@@ -104,7 +104,7 @@ async function checkRotor(page, fast = false) {
   });
   console.log(fast ? 'Cruise' : 'Hover', Math.round(20 * Math.log10(rms)), 'dBFS, peak', peak, 'rate', rate);
   assert.ok(rms > 0.035 && peak < 0.9);
-  assert.ok(fast ? rate > 2.2 : Math.abs(rate - 1) < 0.02);
+  assert.ok(fast ? Math.abs(rate - 2) < 0.03 : Math.abs(rate - 1) < 0.02);
 }
 
 async function checkMap(page) {
@@ -178,7 +178,7 @@ async function checkCanceledLift(page) {
     for (const site of [world.crates[0], world.refugees[0]]) {
       const radius = site.kind === 'crate' ? CONFIG.rope.crateRadius : CONFIG.rope.personRadius;
       Object.assign(heli, { x: site.x + radius - 0.08, z: site.z, heading: 0,
-        alt: site.y + CONFIG.clearance + CONFIG.rope.minHeight, level: 0, speed: 0, vertical: 0 });
+        alt: site.y + CONFIG.clearance + CONFIG.rope.minHeight, lift: 1, level: 0, speed: 0, vertical: 0 });
       for (let i = 0; i < 45 && rope.phase !== 'haul'; i++) tick();
       draw();
       if (rope.phase !== 'haul' || !hook.visible) return false;
@@ -223,6 +223,14 @@ async function desktop(page) {
   }
   assert.equal(await page.innerText('#wind'), 'CALM');
   await checkMap(page);
+  assert.equal(await page.locator('#cargo svg').count(), 5);
+  assert.equal(await page.locator('#cargo .aboard').count(), 0);
+  assert.ok(await page.evaluate(() => {
+    const before = qa.scene.aircraft.rotor.rotation.y;
+    tick(20);
+    draw();
+    return Math.abs(qa.scene.aircraft.rotor.rotation.y - before) > 0.3 && qa.audio.heli.master.gain.value === 0;
+  }), 'Spinning silently on the pad');
   await key(page, 'r', 90);
   await shot(page, 'flight');
   await checkRotor(page);
@@ -234,7 +242,7 @@ async function desktop(page) {
   await shot(page, 'open-sea');
   assert.equal(await page.innerText('#location'), 'Open sea');
   assert.equal(await page.evaluate(() => qa.state.heli.level), 5);
-  await key(page, 'Space', 60);
+  await key(page, 'Space', 104);
   await checkRotor(page);
   await key(page, 'Escape');
   assert.equal(await mode(), 'pause');
@@ -330,6 +338,7 @@ async function desktop(page) {
     s.heli.x = t.x - 6;
     s.heli.z = t.z - 2;
     s.heli.alt = t.y + 6;
+    s.heli.lift = 2;
     qa.renderer.view.initialized = false;
     tick();
   });
@@ -385,6 +394,89 @@ async function desktop(page) {
   await checkCanceledLift(page);
 }
 
+async function tablet(page) {
+  const hud = '#mission, #timer, #sound-btn, #pause-btn, #guide, #warning, #radar, #instruments, #touch>div';
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.tap('#start-btn');
+  await page.evaluate(() => { tick(110); draw(); });
+  await checkLayout(page, hud);
+  await shot(page, 'ipad-ready');
+  for (const level of [1, 2]) {
+    await page.tap('[data-key=KeyR]');
+    await page.evaluate(() => { tick(36); draw(); });
+    assert.equal(await page.innerText('#alt'), String(level));
+    assert.equal(await page.locator('#alt-bar .lit').count(), level);
+  }
+
+  const session = await page.context().newCDPSession(page);
+  async function point(key, id) {
+    const box = await page.locator('[data-key=' + key + ']').boundingBox();
+    assert.ok(box.width >= 60 && box.height >= 54);
+    return { id, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }
+  const rise = await point('KeyR', 1);
+  const send = (type, ...touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await send('touchStart', rise, await point('KeyW', 2));
+  await page.evaluate(() => { tick(27); draw(); });
+  assert.equal(await page.innerText('#alt'), '4');
+  assert.equal(await page.innerText('#speed'), '+2');
+  await shot(page, 'ipad-flight');
+  await send('touchMove', rise, await point('Space', 2));
+  await page.locator('[data-key=KeyW].held').waitFor({ state: 'detached' });
+  await page.evaluate(() => tick(2));
+  await send('touchMove', rise, await point('KeyD', 2));
+  await page.locator('[data-key=KeyD].held').waitFor();
+  await page.evaluate(() => tick(10));
+  await send('touchEnd');
+  assert.equal(await page.locator('#touch .held').count(), 0);
+  assert.ok(await page.evaluate(() => qa.state.heli.heading > -1.3 && qa.state.heli.level === 2));
+  await page.tap('[data-key=Space]');
+  assert.ok(await page.evaluate(() => {
+    tick();
+    const h = qa.state.heli;
+    if (!(h.speed > 9 && h.level === 0)) return false;
+    const x = h.x;
+    tick(45);
+    return h.speed === 0 && h.x < x - 1;
+  }));
+
+  // Stage an aligned high hover separately from the full touch replay.
+  await page.evaluate(() => {
+    const { heli, world } = qa.state;
+    const site = world.crates[0];
+    Object.assign(heli, { x: site.x, z: site.z, alt: site.y + 15.04, heading: -Math.PI / 2, level: 1, speed: 5.6 });
+    qa.renderer.view.initialized = false;
+  });
+  await page.tap('[data-key=Space]');
+  await page.evaluate(() => { tick(2); draw(); });
+  assert.match(await page.innerText('#guide'), /Slowing to hover/);
+  await page.evaluate(() => {
+    tick(40);
+    draw(0.4);
+  });
+  assert.ok(await page.evaluate(() => {
+    const { sun } = qa.renderer;
+    const direction = sun.position.clone().sub(sun.target.position).normalize();
+    return direction.y === 1 && direction.x === 0 && direction.z === 0;
+  }), 'The ground shadow must stay directly beneath the skids');
+  assert.match(await page.innerText('#guide'), /Lower/);
+  for (const [width, height] of [[768, 1024], [820, 1180], [1180, 820], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    await shot(page, 'ipad-' + width);
+    await checkLayout(page, hud);
+  }
+  await send('touchStart', await point('KeyF', 1));
+  await page.evaluate(() => { tick(78); draw(0.35); });
+  await shot(page, 'ipad-winch');
+  assert.match(await page.innerText('#guide'), /Lifting crate/);
+  await page.evaluate(() => { tick(100); draw(0.35); });
+  await send('touchEnd');
+  assert.equal(await page.innerText('#alt'), '2');
+  assert.equal(await page.locator('#cargo .aboard').count(), 1);
+  await shot(page, 'ipad-collected');
+  await session.detach();
+}
+
 async function mobile(page) {
   await shot(page, 'phone');
   await page.tap('#start-btn');
@@ -409,6 +501,7 @@ async function mobile(page) {
     heli.x = target.x + 5;
     heli.z = target.z - 17;
     heli.alt = target.y + 13;
+    heli.lift = 4;
     qa.renderer.view.initialized = false;
     tick();
   });
@@ -465,7 +558,7 @@ async function standalone() {
   await page.screenshot({ path: images + '/offline.png' });
   await page.keyboard.press('Enter');
   await page.keyboard.down('r');
-  await page.waitForFunction(() => parseFloat(document.querySelector('#alt').textContent) > 12);
+  await page.waitForFunction(() => Number(document.querySelector('#alt').textContent) >= 4);
   await page.keyboard.up('r');
   await page.keyboard.press('w');
   await page.waitForFunction(() => document.querySelector('#speed').textContent === '+1');
@@ -490,6 +583,9 @@ try {
   await phone.setViewportSize({ width: 390, height: 844 });
   await phone.evaluate(() => document.fonts.ready);
   await mobile(phone);
+  await phone.reload();
+  await phone.evaluate(() => document.fonts.ready);
+  await tablet(phone);
   await phone.close();
   await standalone();
   assert.deepEqual(errors, []);

@@ -8,7 +8,7 @@ import { updateWinch } from './PickupSystem.js';
 import { updatePlanes } from './PlaneSystem.js';
 
 function emptyRope() {
-  return { phase: 'idle', length: 0, target: null, progress: 0, swing: 0 };
+  return { phase: 'idle', length: 0, target: null, approach: null, progress: 0, swing: 0 };
 }
 
 export function createMission(seed, previous) {
@@ -85,12 +85,13 @@ function servicePad(state, dt, wasLanded) {
 // clock dependencies, including during crash recovery and round transitions.
 export function stepMission(state, input, dt = CONFIG.fixedDt) {
   if (state.status === 'fueling') {
+    updateRotor(state, dt);
     pumpFuel(state, dt);
     if (!state.refueling) state.status = 'ready';
     return;
   }
   if (state.status === 'ready') {
-    if (!input.down('KeyR')) return;
+    if (!input.down('KeyR') || input.down('KeyF')) return updateRotor(state, dt);
     state.status = 'running';
   }
   if (state.status === 'crashed') {

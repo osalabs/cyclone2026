@@ -16,10 +16,10 @@ python -m http.server 8000 --bind 127.0.0.1
 
 Open [the game](http://127.0.0.1:8000/) in a browser with WebGL enabled. The title screen lets you edit or roll a map seed. The default is `TEMPEST`. Only the best score and mute preference are saved locally.
 
-1. **Fuel and lift off.** The tank fills in five audible 20% steps. Hold **R** to climb to about 12 m above the home pad. The clock starts at takeoff. You always start facing west.
-2. **Search by sight.** Hold **W** for speed +4 or +5 over open water. Release to cruise and tap **S** to slow down as the coast comes into view. Turn with **A** and **D**. The helicopter banks into a turn as it picks up speed and pivots level in a hover. Search each island for gold medical crates and waving survivors. Check both shores and fly past the island center. Flip the view with **V** to see behind ridges. Brake with **Space** directly above a crate or survivor. Use the terrain and the helicopter’s shadow to judge your approach.
-3. **Winch.** Hold **F** while hovering above the site. The winch engages only in hover, 1.5–7 m above the clearing. Keep the skids centered over the pickup. The hoist lowers from the right side and descent stops during the lift. Stay in range until the score appears. An interrupted lift returns the target to its original location.
-4. **Return.** After five crates fly back to Port Aurora at the center of the map. Stop over the orange H and hold **F** until the skids touch down. Two outlying islands also have fuel pads. Top up at any H. The fuel warning starts at 30% to give you time to get back to a pad. A fast moving touchdown, sea impact, obstacle, aircraft collision or empty tank costs a life. Collected items survive a crash.
+1. **Fuel and lift off.** The tank fills in five audible 20% steps. The rotor turns quietly while you wait. Tap **R** to rise one level or hold to climb. Level 4 clears the trees. The clock starts at takeoff, facing west.
+2. **Search by sight.** Hold **W** for speed +4 or +5 over open water. Release to cruise and tap **S** to slow down as the coast comes into view. Turn with **A** and **D**. Look for gold medical crates and waving survivors. Fly past the island center and flip the view with **V** to check behind ridges.
+3. **Line up the shadow.** Tap **Space** early to coast into a hover. At +5, allow about 12 m to stop. At +1, allow just over 1 m. Center the shadow of the cabin on a crate or survivor. When the shadow lines up at rest, hold **F**. The helicopter stops descending for the winch. You can also approach at speed +1 or −1 at height 1 or 2 and release the speed control. The helicopter brakes for the pickup automatically. Hold position until the score appears. Flying away cancels the lift.
+4. **Return.** Each crate you recover fills one gold box. When all five are full, fly back to Port Aurora at the center of the map. Hover over the orange H and hold **F** to touch down. Two outlying islands also have fuel pads. A low fuel warning appears at 30%. Striking water, an obstacle or an aircraft, landing too fast, or running out of fuel costs a life. You keep the supplies you have collected.
 
 A crate earns 500 points and a survivor earns 125. Returning to base awards 5 points per remaining second, rounded up, plus 100 per remaining life.
 
@@ -43,18 +43,20 @@ The same seed and round reproduce the same terrain and rescue sites in this buil
 | --- | --- |
 | A / D or ← / → | Turn left / right |
 | W / S or ↑ / ↓ | Step speed up / down. Hold to repeat. Negative levels reverse, zero hovers. |
-| R / F | Rise / descend |
-| Space | Brake to hover |
-| L | Stop and land over land at or below 7 m. Rise to cancel. |
+| R / F | Rise / descend by one level. Hold to repeat. |
+| Space | Coast to a hover. The faster you fly, the earlier you need to brake. |
+| L | Brake and land from level 1 or 2 over land. Rise to cancel. |
 | V | Flip the camera and radar between north and south |
 | Mouse wheel | Adjust camera tilt |
 | Esc | Pause or resume. Switching away also pauses the mission. |
 
-On a touch screen, hold **Rise** or **Lower**, steer with the curved arrows and adjust speed with **Faster** and **Slower**. Tap **View** to reverse the camera and **Hover** to stop. Use **Lower** to land. Camera tilt and assisted landing are mouse and keyboard extras.
+On a touch screen, use your left thumb for **Rise** and **Lower**. Use your right thumb for **Forward**, **Back** and the turn arrows. Slide between directions to steer. Crossing the center releases the direction you were holding. Tap **Hover** directly to brake. Tap **View** to flip the camera and map. Hold **Lower** to land.
+
+The height gauge shows the selected level. The skids aim for 3, 6, 10, 14, 18 or 25 m above the surface, up to the flight ceiling. Level 0 requests touchdown. The aircraft needs time to climb and descend, so approaching a steep hill too fast or entering a downdraft can still bring you down.
 
 The small, noninteractive map shows island names, your heading, passing planes and the moving storm. Supplies, survivors and helipads are only visible in the world. The cyclone itself is invisible from the cockpit. Look for the red swirl on the map, watch the wind gauge and steer clear if the helicopter starts shaking. Avoid aircraft near the flight ceiling.
 
-The speaker button toggles sound. Each of the four blades produces a beat, from six beats per second in hover to fourteen at full speed in clear air. The engine spools down after touchdown.
+The speaker button toggles sound. On the pad, the rotor turns silently at 0.28 revolutions per second. In calm air it turns at 3 revolutions per second in hover and 6 at full speed in either direction. Each of the four blades produces a beat. The sound follows the actual rotor speed as the helicopter accelerates and brakes.
 
 ## Project structure
 
@@ -81,7 +83,7 @@ npm ci
 npm run test:browser
 ```
 
-The Playwright suite serves files directly from the checkout, replaces the frame scheduler with a controlled clock, and sends keyboard events through a complete mission. It checks the actual skid heights in both turns, the cable during interrupted lifts, touch layouts, map contents, rotor levels via Web Audio, pause, retry, WebGL resource counts and console errors. The 375 × 667 touch replay in `test/touch-replay.js` repeats a flight planned from screenshots of the THUNDER seed. It uses touch inputs for a survivor rescue, five crates, two fuel stops and the final landing. This verifies the route under a controlled clock. Physical phone performance and first-time player experience need separate testing. Storm and crash screenshots use separately staged scenarios. A final pass opens the packaged copy offline with the real frame scheduler and flies from the home pad. Captures go to `.playtest/screens/`.
+The Playwright suite serves files directly from the checkout, replaces the frame scheduler with a controlled clock, and sends keyboard events through a complete mission. It checks the actual skid heights in both turns, the cable during interrupted lifts, touch layouts, map contents, rotor levels via Web Audio, pause, retry, WebGL resource counts and console errors. The 375 × 667 touch replay in `test/touch-replay.js` repeats a flight planned from screenshots of the THUNDER seed. It uses touch inputs for a survivor rescue, five crates, two fuel stops and the final landing. A separate tablet check uses simultaneous touches, slides a thumb across the steering pad, checks the shadow and lift guide, and holds Lower for a pickup. It checks both orientations at iPad screen sizes. This verifies the route under a controlled clock. Physical phone performance and first-time player experience need separate testing. Storm and crash screenshots use separately staged scenarios. A final pass opens the packaged copy offline with the real frame scheduler and flies from the home pad. Captures go to `.playtest/screens/`.
 
 ## Credits
 

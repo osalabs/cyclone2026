@@ -1,16 +1,32 @@
 # Flight review · 16 December 2026
 
-The independent reviewer rated the 840 m world **9.90/10**. This is the reviewer's judgment based on code inspection, browser checks and simulated flights. Physical device performance and first-time player feedback remain open.
+## Tablet flight and pickup review
+
+The independent reviewer rated the revised flight controls **9.90/10** after retesting three fixes. The tests used Chrome touch emulation, synthetic flight inputs and Web Audio measurements. Safari performance, the feel of the controls in hand and sound through the iPad speakers still need a physical device.
 
 | Area | Score | Observation |
 | --- | ---: | --- |
-| Flight, rescue and progression | 3.00 / 3 | The new touch replay covered both views and finished with three lives. |
+| Flight, rescue and progression | 3.00 / 3 | The full touch replay covered both views, five crates, one rescue and two fuel stops. All three lives remained. |
 | World generation and hazards | 2.00 / 2 | Extended stretches without visible land make the map and fuel gauge useful in transit. |
-| Models and feedback | 2.00 / 2 | The side hoist makes the lift easier to follow. |
-| Interface and controls | 1.45 / 1.5 | Touch controls can cover a pickup until the player moves or flips the view. |
+| Models and feedback | 2.00 / 2 | The shadow falls directly under the skids. Rotor output measured silent on the pad and increased from hover to cruise. |
+| Interface and controls | 1.45 / 1.5 | The layout passed 16 simulated viewport sizes. Thumb reach and prolonged use still need testing on hardware. |
 | Reliability and verification | 1.45 / 1.5 | Physical phone frame timing and first-time player evidence are missing. |
 
-## Geography review
+### What changed after testing
+
+The earlier code at `940bbe5` could acquire a target in motion. The next build required a full stop while a slanted shadow made alignment misleading. The [Spectrum game notes](https://www.zx-spectrum-archive.uk/titles/830-cyclone) describe the shadow and hovering over supplies. The [X-Plane Helicopter mobile controls](https://toucharcade.com/games/x-plane-helicopter) informed the choice to put height under the left thumb.
+
+The new flight model has six airborne levels. A slow pass at ±1 at either of the two lowest levels brakes into a hover for pickup. A pilot hovering higher can follow the shadow and hold Lower. The test flight used separate left and right touches, slid from Forward through the center to a turn without applying the brake, then tapped Hover and verified the glide.
+
+- **Braking.** At +4 the aircraft travels about 8.38 m after Hover. The alignment message used to invite the pilot to descend while still moving past the target. It now waits until the glide ends.
+- **Landing.** The reviewer reproduced a collision during assisted landing from level 1 at +4. The assist now completes the glide before lowering the skids to the pad.
+- **Pickup edges.** On a grazing pass the last part of the glide could carry the helicopter just out of reach. The winch now allows 0.30 m of extra movement once a target has been acquired. All 7,296 reviewer simulations at 96%, 99% and 99.9% of the capture radius succeeded. Another 608 checks covered near misses and deliberate departures. No targeting rings or map markers were added.
+
+The full `THUNDER` touch replay earned 3,840 points with 3:03 left. The route was originally planned from screenshots. Its braking points and height inputs have been adjusted for the new flight model.
+
+## Previous geography review
+
+The following results are from the 840 m world revision at `521da6e`, before the tablet flight changes.
 
 The previous tests measured route lengths and the number of islands near home. They missed two problems. Most islands had nearly the same area because all needed room for a village, and the next shoreline was usually already on screen. The [archived Spectrum map](https://maps.speccy.cz/map.php?id=Cyclone) and [flight screenshots](https://thekingofgrabs.com/2018/01/25/cyclone-zx-spectrum/) informed the spacing and scale of this revision. The new generator still creates original layouts from the seed.
 
@@ -48,6 +64,6 @@ The reviewer revised the earlier 9.65 estimate to 9.45 after checking skid posit
 
 ## Reproduce the automated checks
 
-Run `npm test` and `npm run test:browser` as described in the [README](../README.md). The latter rebuilds the standalone game. The [touch replay](../test/touch-replay.js) uses seed `THUNDER` at 375 × 667 and a controlled clock. It earned 3,860 points, collecting five crates and one survivor with three lives and 3:07 remaining after visiting both remote pads. Decisions for the original flight were made between still frames.
+Run `npm test` and `npm run test:browser` as described in the [README](../README.md). The latter rebuilds the standalone game. The [touch replay](../test/touch-replay.js) uses seed `THUNDER` at 375 × 667 and a controlled clock. The [browser tests](../test/browser.js) also run a separate tablet flight and staged pickup at 1024 × 768, with layout checks in portrait and landscape.
 
 The independent search and route comparisons above were separate experiments. The [camera regression test](../test/crossing.test.js) checks for continuous stretches of clear water using the entire bounding box of each island on both desktop and portrait screens. The automated suites cover terrain integrity, normal flight, keyboard and touch controls, and the offline build.

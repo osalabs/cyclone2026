@@ -20,15 +20,25 @@ function cableOffset(heli, site) {
   };
 }
 
-// Both the descent hold and the cable use the same hover envelope.
-export function winchTarget({ heli, world }) {
-  if (heli.landed || heli.landing || heli.level || Math.abs(heli.speed) > 1) return;
+// The shadow, approach assist and cable all use the same ground position.
+export function siteBelow({ heli, world, rope }) {
+  if (heli.landed || heli.landing) return;
+  // A grazing first-gear pass can coast about 0.2 m outside the clearing
+  // as the skids settle. Allow that motion only after acquiring the site.
   const eligible = site => {
-    if (site.saved || distance(site, heli) > rescueRadius(site)) return false;
-    const height = heightAbove(heli, site);
-    return height >= CONFIG.rope.minHeight - 1e-6 && height <= CONFIG.rope.maxHeight + 1e-6;
+    const slack = rope.approach === site || rope.target === site ? 0.3 : 0;
+    return !site.saved && distance(site, heli) <= rescueRadius(site) + slack;
   };
   return world.crates.find(eligible) ?? world.refugees.find(eligible);
+}
+
+function winchTarget(state) {
+  const { heli } = state;
+  if (heli.level || Math.abs(heli.speed) > 1 || heli.vertical > 0.1) return;
+  const site = siteBelow(state);
+  if (!site) return;
+  const height = heightAbove(heli, site);
+  if (height >= CONFIG.rope.minHeight - 1e-6 && height <= CONFIG.rope.maxHeight + 1e-6) return site;
 }
 
 // Store rope progress separately from each immutable ground location.

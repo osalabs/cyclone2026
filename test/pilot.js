@@ -1,4 +1,5 @@
 import { CONFIG } from '../src/config.js';
+import { brakeTime } from '../src/systems/HelicopterSystem.js';
 import { angleDelta, bearing, distance } from '../src/systems/utils.js';
 
 // The test knows the crate coordinates to check reachability. In the game
@@ -11,12 +12,14 @@ export function pilotKey(state) {
   const target = !pending.length ? world.base
     : state.fuel <= CONFIG.fuelWarning ? nearest(world.helipads) : nearest(pending);
   const d = distance(h, target);
-  if (d < 2.2) {
+  // Lead the target by the distance traveled during a constant-deceleration flare.
+  if (h.brake || (h.level && d < 0.7 + Math.abs(h.speed) * brakeTime(h.speed) / 2)) return 'Space';
+  if (d < 2.6) {
     if (h.level) return 'Space';
-    if (target.radius || h.alt - target.y > 6.5) return 'KeyF';
-    return h.alt - target.y < 4 ? 'KeyR' : '';
+    if (target.radius || h.lift > 2) return 'KeyF';
+    return h.lift < 1 ? 'KeyR' : '';
   }
-  if (h.alt < 18) return 'KeyR';
+  if (h.lift < 5 || h.height < 10) return 'KeyR';
   const err = angleDelta(h.heading, bearing(h, target));
   if (h.level && Math.abs(err) > 0.55) return 'Space';
   if (Math.abs(err) > 0.016) return err > 0 ? 'KeyD' : 'KeyA';

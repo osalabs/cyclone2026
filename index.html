@@ -19,7 +19,16 @@
       <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Zm13 0 6 6m0-6-6 6"/></symbol>
       <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
       <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
-      <symbol id="crate" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5v11l-10 5-10-5Zm0 0 10 5 10-5M12 12v11M7 5l10 5v4"/></symbol>
+      <symbol id="crate" viewBox="0 0 28 24">
+        <rect x="2" y="4" width="24" height="18" rx="2" fill="var(--box)" stroke="currentColor" stroke-width="1.6"/>
+        <rect x="1" y="2" width="26" height="5" rx="1.5" fill="var(--lid)" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M5 2h2v20H5zm16 0h2v20h-2z" fill="var(--strap)"/>
+        <rect x="8.5" y="8" width="11" height="12" rx="1.5" fill="var(--patch)"/>
+        <path d="M14 10v8m-4-4h8" stroke="var(--cross)" stroke-width="2.6"/>
+      </symbol>
+      <symbol id="rise" viewBox="0 0 24 24"><path d="m4 16 8-8 8 8"/></symbol>
+      <symbol id="turn" viewBox="0 0 24 24"><path d="m8 3-6 6 6 6M3 9h10a8 8 0 0 1 8 8v3"/></symbol>
+      <symbol id="camera" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6"/></symbol>
       <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2q1-5 8-5t8 5v2Z"/></symbol>
       <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
       <symbol id="fuel-icon" viewBox="0 0 24 24"><path d="M3 21V3h11v18M1 21h15M3 11h11m0 2h2q2 0 2 3v2q0 2 2 2t2-2V8l-4-4m1 2v3l3 2"/></symbol>
@@ -50,7 +59,10 @@
   <section id="hud" aria-label="Flight instruments" hidden>
     <div id="mission" class="panel">
       <span class="round">Round <b id="round">1</b></span>
-      <span title="Medical crates"><svg class="icon amber"><use href="#crate"/></svg><strong id="crates">0/5</strong></span>
+      <span id="cargo" title="Medical crates recovered">
+        <strong id="crates" class="sr-only" aria-live="polite">0/5</strong>
+        <svg aria-hidden="true"><use href="#crate"/></svg>
+      </span>
       <span title="Survivors rescued"><svg class="icon mint"><use href="#person"/></svg><strong id="rescued">0</strong></span>
       <span title="Lives"><svg class="icon"><use href="#heli"/></svg><strong id="lives">3</strong></span>
       <span title="Score" id="score">0</span>
@@ -64,15 +76,25 @@
       <span><b id="view">N ↑</b><span id="location">Port Aurora</span></span>
     </div>
     <div class="panel" id="instruments">
-      <div><span>Height</span><strong id="alt"></strong><i><i id="alt-bar"></i></i></div>
-      <div><span>Speed</span><strong id="speed"></strong><i><i id="speed-bar"></i></i></div>
-      <div><span><svg class="icon"><use href="#fuel-icon"/></svg>Fuel</span><strong id="fuel"></strong><i><i id="fuel-bar"></i></i></div>
-      <div><span><svg class="icon"><use href="#wind-icon"/></svg>Wind</span><strong id="wind"></strong><i><i id="wind-bar"></i></i></div>
+      <div class="tank"><span><svg class="icon"><use href="#fuel-icon"/></svg>Fuel</span><strong id="fuel"></strong><i><i id="fuel-bar"></i></i></div>
+      <div class="height"><span>Height</span><strong id="alt"></strong><i id="alt-bar" aria-hidden="true"></i></div>
+      <div class="velocity"><span>Speed</span><strong id="speed"></strong></div>
+      <div class="wind"><span><svg class="icon"><use href="#wind-icon"/></svg>Wind</span><strong id="wind"></strong><i><i id="wind-bar"></i></i></div>
     </div>
     <div class="panel" id="keys"><span><kbd>A</kbd><kbd>D</kbd> Turn</span><span><kbd>W</kbd><kbd>S</kbd> Speed</span><span><kbd>R</kbd><kbd>F</kbd> Height</span><span><kbd>V</kbd> View</span><span><kbd>Space</kbd> Hover</span></div>
     <div id="touch">
-      <div><button id="flip-btn">View</button><button data-key="Space">Hover</button><button data-key="KeyA" aria-label="Turn left">↶</button><button data-key="KeyD" aria-label="Turn right">↷</button></div>
-      <div><button data-key="KeyR">Rise</button><button data-key="KeyW">Faster</button><button data-key="KeyF">Lower</button><button data-key="KeyS">Slower</button></div>
+      <div id="collective" role="group" aria-label="View and height">
+        <button id="flip-btn"><svg class="icon"><use href="#camera"/></svg>View</button>
+        <button data-key="KeyR"><svg class="icon"><use href="#rise"/></svg>Rise</button>
+        <button data-key="KeyF">Lower<svg class="icon"><use href="#rise"/></svg></button>
+      </div>
+      <div id="steer" role="group" aria-label="Speed, steering and hover">
+        <button data-key="KeyW" aria-label="Increase forward speed"><svg class="icon"><use href="#rise"/></svg>Forward</button>
+        <button data-key="KeyA" aria-label="Turn left"><svg class="icon"><use href="#turn"/></svg></button>
+        <button data-key="Space">Hover</button>
+        <button data-key="KeyD" aria-label="Turn right"><svg class="icon"><use href="#turn"/></svg></button>
+        <button data-key="KeyS" aria-label="Slow down or reverse">Back<svg class="icon"><use href="#rise"/></svg></button>
+      </div>
     </div>
   </section>
   <button id="sound-btn" aria-label="Sound" aria-pressed="true" title="Mute sound"><svg class="icon"><use href="#sound"/></svg></button>
@@ -83,16 +105,16 @@
     <p id="summary"></p>
     <div id="manual">
       <div class="instructions">
-        <p><b>01</b> Hold <strong data-control="Rise">R</strong> to clear the trees. Hold <strong data-control="Faster">W</strong> for +4 or +5 over open sea. Slow down near shore.</p>
-        <p><b>02</b> Search the islands for gold crates and waving survivors. Brake with <strong data-control="Hover">Space</strong> directly above them. Hover at <strong>1.5–7 m</strong> until the winch finishes.</p>
+        <p><b>01</b> Tap <strong data-control="Rise">R</strong> to climb one level. Hold for <strong>level 4</strong> to clear the trees. Use <strong data-control="Forward">W</strong> for speed and <strong data-control="Back">S</strong> to slow or reverse.</p>
+        <p><b>02</b> Line up your <strong>shadow</strong> with a gold crate or waving survivor. Tap <strong data-control="Hover">Space</strong> early to coast to a stop. Hold <strong data-control="Lower">F</strong> to lower the winch. At height 1 or 2, a pass at speed ±1 also brakes for pickup.</p>
         <p><b>03</b> Find one of two remote <strong>H</strong> pads to refuel. Land on the orange pad at <strong>Port Aurora</strong> with five crates to finish. Survivors earn bonus points.</p>
       </div>
-      <p class="mobile-note">Turn with the arrows. Tap View to look from the other side of an island.</p>
+      <p class="mobile-note">Use your left thumb for height and the right pad to fly. Hold Lower to land. Tap View to see the other side of an island.</p>
       <div class="shortcuts">
         <span><kbd>A</kbd><kbd>D</kbd> Turn</span><span><kbd>W</kbd><kbd>S</kbd> Speed / reverse</span>
         <span><kbd>R</kbd><kbd>F</kbd> Rise / lower</span><span><kbd>Space</kbd> Hover</span>
-        <span><kbd>L</kbd> Land below 7 m</span>
-<span><kbd>V</kbd> Flip view</span>
+        <span><kbd>L</kbd> Land from level 1 or 2</span>
+        <span><kbd>V</kbd> Flip view</span>
         <span><kbd>Wheel</kbd> Tilt view</span><span><kbd>Esc</kbd> Pause</span>
       </div>
       <p class="note">Watch the red swirl on the small map. The cyclone is invisible in flight. Turn away if you feel a shudder and keep clear of passing planes.</p>
