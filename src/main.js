@@ -48,6 +48,7 @@ function sound(muted) {
 
 function change(next) {
   mode = next;
+  scene.motion.reset();
   input.clear();
   dirty = true;
   if (dialog.open) dialog.close();
@@ -91,16 +92,19 @@ function briefing(next) {
   const result = next === 'result';
   const help = next === 'help';
   const won = state.status === 'complete';
+  const loaded = state.cratesCollected === CONFIG.crateCount;
+  const home = state.world.base.islandName;
+  const outcome = won ? 'Mission complete' : loaded ? 'Delivery incomplete' : 'Game over';
   get('manual').hidden = result;
   get('secondary').hidden = help;
   dialog.querySelector('.close').hidden = result;
   get('kicker').textContent = help ? 'Flight manual' : 'Round ' + state.round + ' / ' + state.seed;
-  get('heading').textContent = result ? (won ? 'Mission complete' : 'Game over') : help ? 'How to fly' : 'Flight paused';
+  get('heading').textContent = result ? outcome : help ? 'How to fly' : 'Flight paused';
   get('summary').textContent = result
-    ? (won ? 'Time and lives bonus  +' + state.bonus : state.reason)
+    ? (won ? 'Five crates delivered to ' + home + '\nTime and lives bonus  +' + state.bonus : state.reason)
       + '\n' + state.cratesCollected + ' crates · ' + state.refugeesSaved + ' rescued · ' + formatTime(state.timeLeft) + ' left'
       + '\nScore ' + state.score + '   /   Best ' + best
-    : help ? '' : 'Recover five crates and land at Port Aurora. Your timer is stopped.';
+    : help ? '' : (loaded ? 'All five crates aboard. Land on ' : 'Recover five crates and land on ') + home + '. Your timer is stopped.';
   get('continue').textContent = result ? (won ? 'Next round' : 'Try again') : help ? 'Got it' : 'Resume';
   get('secondary').textContent = result ? 'Main menu' : 'End mission';
   dialog.showModal();
@@ -116,6 +120,7 @@ function resume() {
 
 function flipView() {
   renderer.view.north = !renderer.view.north;
+  dirty = true;
 }
 
 function bindControls() {
@@ -175,6 +180,8 @@ function bindControls() {
 
 function update() {
   if (mode !== 'play') return;
+  dirty = true;
+  scene.motion.capture(state);
   stepMission(state, input);
   input.endTick();
   for (const event of state.sounds) audio.play(event);
@@ -193,13 +200,15 @@ function mixAudio() {
   audio.setAircraftFlyby(p?.distance, p ? (p.x - heli.x) * (renderer.view.north ? 1 : -1) : 0, Math.abs(p?.vx ?? 0));
 }
 
-function render(dt) {
+function render(dt, fraction = 1) {
   const menu = mode === 'title' || mode === 'help';
   if (!dirty && mode !== 'play' && (mode !== 'title' || reducedMotion.matches)) return;
   if (menu && !reducedMotion.matches) titleTime += dt;
-  if (mode === 'play') mixAudio();
-  scene.draw(state, dt, menu ? titleTime : null, mode === 'preview' ? orbit : null);
-  if (!get('hud').hidden) hud.draw(state, renderer);
+  // Interpolated frames only move the 3D scene. Audio controls, gauges
+  // and the chart use the most recent simulation step.
+  if (mode === 'play' && dirty) mixAudio();
+  scene.draw(state, dt, menu ? titleTime : null, mode === 'preview' ? orbit : null, fraction);
+  if (dirty && !get('hud').hidden) hud.draw(state, renderer);
   dirty = false;
 }
 

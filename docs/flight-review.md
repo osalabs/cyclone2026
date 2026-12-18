@@ -1,6 +1,31 @@
-# Flight review · 17 December 2026
+# Flight review · 18 December 2026
 
-## Takeoff, rotor motion and shoreline flight
+## Moving pickups
+
+The independent reviewer rated the update **9.90/10**. The hook can catch a crate or survivor in hover or in forward or reverse first gear. The pilot keeps the selected speed. The game awards credit once at contact and reels in the attached load even during a turn, climb or acceleration.
+
+All 11,440 staged low-speed approaches across four seeds attached without automatic braking. The winch completed 11,298 lifts. The remaining 142 flights struck obstacles after attachment and retained their points. Another 116 forced crashes confirmed that credit persisted through respawn. These checks used simulation and Chrome, with physical iPad testing still outstanding.
+
+The reviewer also found that a missed pickup could restart a descent while the pilot held Lower. In the corrected Cobalt test, the empty hook retracted and the helicopter continued in first gear at height 2 until the pilot released Lower and pressed it again. The test covers the missed pass in `test/mission.test.js`. Browser checks follow both loads on the moving hook while the pilot accelerates, climbs and turns.
+
+## Cyclone core and escape window
+
+[Period reviews](https://www.zx-spectrum-archive.uk/titles/830-cyclone) describe worsening control and forced landings near the center. The radii and flight response here are specific to this game. Wind starts pushing the helicopter within 116 m. Inside 52 m, steering and thrust weaken progressively. Within 17 m, the pilot retains 10% of normal turn rate and 25% of forward or reverse thrust. The normal collision system determines when the aircraft hits water, land or an obstacle.
+
+The independent reviewer rated the update **9.90/10**. Across 14 seeds, 465 of 488 simulated intercepts reached the core at full speed and maximum selected altitude. All 465 ended in a crash despite holding Rise. Repeating 470 hazardous approaches with left and right turns half a second after the first warning avoided loss of control in all 940 trials. With a full second of delay, 144 of 940 ended in a crash. These are scripted maneuvers. Human reaction time and physical iPad performance remain untested.
+
+The reviewer also found that the winch and refueling hints could contradict a turn warning. Airborne storm warnings now take priority. A red arrow marks involuntary descent next to the selected height. The helicopter remains safe when grounded. The `MONSOON` tests cover both escaping after a late turn and continuing straight until sea impact.
+
+## Earlier review of high-speed flight, delivery and wind
+
+The independent reviewer rated this revision **9.90/10**. These checks used simulated input and Chrome. Sustained frame rate on a physical iPad and the difficulty for a first-time pilot remain open playtest questions.
+
+- **Motion.** At speed +5 and a simulated 120 Hz, the old camera kept moving during 312 of 624 frames in which the helicopter stayed still. The cabin shifted by 14.6 pixels at 1440 × 900. With interpolation, all 624 frames advanced at 28 m/s and the projected cabin position varied by less than 0.01 pixels in calm air. `test/motion.test.js` also exercises uneven frame times.
+- **Delivery.** [Contemporary reviews archived by the Sinclair Library](https://www.zx-spectrum-archive.uk/titles/830-cyclone) describe five crates followed by a return to Base Island. Rescuing survivors adds points. This version accepts any safe touchdown on Port Aurora, including clear ground away from the orange H. Tests cover a win with zero rescues, a remote refuel followed by timeout, an automatic respawn and starting a new map.
+- **Wind.** Sideways gusts reach 116 m from the center, up from 64 m. The storm changes course and speed independently of the helicopter. The reviewer ran 40 seeds at three speeds with a scripted search pilot. Severe wind occurred in 62 of 120 flights, up from 40. The pilot finished 118 flights, compared with 119 previously. In the THUNDER touch replay, waiting at Fern for 58 seconds lets the pilot cross with all three lives.
+- **Pilot feedback.** The reviewer caught misleading landing prompts over trees and roofs, conflicting low-fuel advice on the home island and a suggestion to take off into the cyclone. The corrected prompts passed retesting.
+
+## Takeoff, rotor motion and shoreline flight · 17 December 2026
 
 The independent reviewer rated this revision **9.90/10**. Tests used the source build in Chrome and simulated flights. Device speaker latency, sustained frame rate and thumb comfort still need a physical iPad.
 

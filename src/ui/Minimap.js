@@ -118,8 +118,15 @@ export class Minimap {
     ctx.strokeStyle = '#072536';
     ctx.lineWidth = 5;
     for (const label of this.labels) {
-      ctx.strokeText(label.name, label.x, label.y, label.width);
-      ctx.fillStyle = label.home ? '#ffc67d' : '#f7ffff';
+      if (label.home && state.cratesCollected === CONFIG.crateCount) {
+        const height = compact ? 27 : 22;
+        ctx.fillStyle = '#ffd365';
+        ctx.fillRect(label.x - label.width / 2 - 3, label.y - height / 2, label.width + 6, height);
+        ctx.fillStyle = '#092b40';
+      } else {
+        ctx.strokeText(label.name, label.x, label.y, label.width);
+        ctx.fillStyle = label.home ? '#ffc67d' : '#f7ffff';
+      }
       ctx.fillText(label.name, label.x, label.y, label.width);
     }
     ctx.save();

@@ -2,7 +2,8 @@ import * as THREE from '../../vendor/three.module.min.js';
 import { CONFIG } from '../config.js';
 import { surfaceAt } from './Surface.js';
 import { disposeGroup } from '../engine/Renderer.js';
-import { clamp, distance, lerp } from '../systems/utils.js';
+import { clamp, distance } from '../systems/utils.js';
+import { FlightMotion } from '../systems/FlightMotion.js';
 import { buildTerrain, createSky } from './TerrainMesh.js';
 import { createHelicopter, createPlane } from './Aircraft.js';
 import { createBuilding, createPad, createCrate, createHook, createPerson, createSling, treeModel } from './Entities.js';
@@ -15,6 +16,7 @@ const tip = new THREE.Vector3(), anchor = new THREE.Vector3();
 export class FlightScene {
   root = new THREE.Group();
   clock = { value: 0 };
+  motion = new FlightMotion();
   aircraft = createHelicopter();
   sky = createSky('sky');
   reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -82,24 +84,18 @@ export class FlightScene {
     if (rope.length) {
       anchor.set(-CONFIG.rope.sideOffset, CONFIG.rope.mountY, 0);
       this.aircraft.body.localToWorld(anchor);
-      if (rope.phase !== 'haul') {
-        tip.copy(rope.offset).add(anchor);
-        tip.y = Math.max(tip.y, surfaceAt(world, tip).y + 0.13);
-      }
+      tip.copy(rope.offset).add(anchor);
+      const clearance = rope.phase === 'haul' ? CONFIG.rope.hookHeight[rope.target.kind] : 0.13;
+      tip.y = Math.max(tip.y, surfaceAt(world, tip).y + clearance);
     }
     for (const { body, arms, site, crate } of this.rescues) {
-      body.visible = !site.saved;
-      if (site.saved) continue;
       const lifting = rope.target === site && rope.phase === 'haul';
+      body.visible = lifting || !site.saved;
+      if (!body.visible) continue;
       body.position.set(site.x, site.y, site.z);
       if (lifting) {
-        const height = CONFIG.rope.hookHeight[site.kind];
-        tip.set(site.x, site.y + height, site.z);
-        tip.x = lerp(anchor.x, tip.x, rope.swing);
-        tip.z = lerp(anchor.z, tip.z, rope.swing);
-        tip.y = lerp(tip.y, anchor.y, rope.progress);
         body.position.copy(tip);
-        body.position.y -= height;
+        body.position.y -= CONFIG.rope.hookHeight[site.kind];
       }
       if (!crate) {
         const phase = t * 5.7 + site.x;
@@ -134,23 +130,26 @@ export class FlightScene {
       const p = planes[i];
       body.visible = !!p;
       if (!p) return;
-      body.position.set(p.x, p.y, p.z);
+      body.position.set(p.x - p.vx * this.motion.delay, p.y, p.z);
       body.rotation.set(Math.sin(t * 2) * 0.055, p.vx > 0 ? 0 : Math.PI, -0.025);
       prop.rotation.x = t * 39;
     });
   }
 
-  fly(state, dt) {
+  fly(state, h, dt, t) {
     const { body, rotor, tailRotor } = this.aircraft;
-    const { heli: h, elapsed: t, turbulence, crashTime: time } = state;
+    const { turbulence, crashTime: time } = state;
     rotor.rotation.y = h.rotorAngle;
     tailRotor.rotation.x = h.tailAngle;
     // Keep the camera steady while short, uneven gusts buffet the airframe.
     const force = time ? 0 : turbulence * (this.reducedMotion.matches ? 0.15 : 1);
     const jolt = force * (Math.sin(29 * t) + 0.45 * Math.sin(46 * t));
     const sway = force * (Math.sin(17 * t) + 0.36 * Math.cos(32 * t));
+    // Deeper gusts pitch and roll the cabin without shaking the camera.
+    const pitch = h.pitch + 0.09 * jolt + 0.17 * force * state.shear * Math.sin(9.5 * t);
+    const roll = h.roll + 0.19 * sway + 0.42 * force * state.shear * Math.sin(7.4 * t);
     body.position.set(h.x + 0.21 * sway, h.alt + 0.17 * jolt, h.z);
-    body.rotation.set(h.pitch + 0.09 * jolt, Math.PI - h.heading, h.roll + 0.19 * sway, 'YXZ');
+    body.rotation.set(pitch, Math.PI - h.heading, roll, 'YXZ');
     if (time) {
       const fall = Math.max(h.surface.y + 0.9, state.crashAlt - 17 * time * time);
       body.position.y = fall;
@@ -166,14 +165,15 @@ export class FlightScene {
     this.renderer.view.flight(this.renderer.camera, h, dt);
   }
 
-  draw(state, dt, menuTime, preview) {
+  draw(state, dt, menuTime, preview, fraction = 1) {
     const { renderer, aircraft } = this;
     const menu = menuTime !== null;
-    const t = menu ? menuTime : state.elapsed + state.crashTime;
+    const pose = this.motion.sample(state, fraction);
+    const t = menu ? menuTime : state.elapsed + state.crashTime - this.motion.delay;
     this.clock.value = t;
     if (preview) renderer.view.preview(renderer.camera, aircraft, preview);
     else if (menu) renderer.view.title(renderer.camera, aircraft, t);
-    else this.fly(state, dt);
+    else this.fly(state, pose, dt, t);
     this.sky.position.copy(renderer.camera.position);
     this.sky.rotation.y = t * 0.002;
     this.wind(state.storm, t);

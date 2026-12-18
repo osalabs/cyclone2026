@@ -168,8 +168,8 @@ async function checkNoPickupRings(page) {
   assert.equal(rings, 0, 'No marker meshes around the pilot or rescue sites');
 }
 
-async function checkCanceledLift(page) {
-  // Cancel an oblique pickup at the first eligible step after attachment.
+async function checkEmptyHook(page) {
+  // Climb away while the empty hook is reaching toward the pickup.
   const passed = await page.evaluate(async () => {
     const { CONFIG } = await import('/src/config.js');
     const { surfaceAt } = await import('/src/world/Surface.js');
@@ -180,12 +180,12 @@ async function checkCanceledLift(page) {
       const lift = CONFIG.heights.findIndex(altitude => altitude >= site.y + CONFIG.rope.minHeight);
       Object.assign(heli, { x: site.x + radius - 0.08, z: site.z, heading: 0,
         alt: CONFIG.heights[lift] + CONFIG.clearance, lift, level: 0, speed: 0, vertical: 0 });
-      for (let i = 0; i < 45 && rope.phase !== 'haul'; i++) tick();
+      tick(6);
       draw();
-      if (rope.phase !== 'haul' || !hook.visible) return false;
-      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
+      if (rope.phase !== 'drop' || !hook.visible) return false;
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' }));
       tick();
-      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyR' }));
       if (rope.phase !== 'retract') return false;
       for (let i = 0; i < 40 && rope.phase === 'retract'; i++) {
         draw();
@@ -198,6 +198,51 @@ async function checkCanceledLift(page) {
     return true;
   });
   assert.ok(passed, 'An aborted lift should reel the hook in above the terrain');
+}
+
+async function checkMovingPickups(page) {
+  for (const level of [1, -1]) {
+    const direction = level === 1 ? 'w' : 's';
+    await page.evaluate(level => {
+      const { heli, world } = qa.state;
+      const site = level === 1 ? world.crates[1] : world.refugees[0];
+      Object.assign(heli, { x: site.x + 1.5, z: site.z + level * 6, heading: 0,
+        alt: 9.04, lift: 2, speed: 0, level: 0, vertical: 0 });
+      qa.renderer.view.initialized = false;
+    }, level);
+    await key(page, direction);
+    await page.evaluate(() => {
+      for (let i = 0; i < 100 && qa.state.rope.phase !== 'haul'; i++) tick();
+      draw();
+    });
+    assert.match(await page.innerText('#guide'), level === 1 ? /^Lifting crate$/ : /^Lifting survivor$/);
+    assert.equal(await page.evaluate(() => qa.state.heli.level), level);
+    // Accelerate, turn and climb during the lift. The visible load must
+    // stay on the moving hook until the cable is wound in.
+    for (const key of [direction, 'd', 'r']) await page.keyboard.down(key);
+    await page.evaluate(() => { tick(12); draw(); });
+    await shot(page, level === 1 ? 'moving-crate' : 'moving-survivor');
+    assert.ok(await page.evaluate(async level => {
+      const { CONFIG } = await import('/src/config.js');
+      const { heli, rope } = qa.state;
+      const { hook, cable, slings, rescues } = qa.scene;
+      const load = rescues.find(item => item.site === rope.target);
+      if (!load || heli.level !== 2 * level || heli.lift !== 3 || heli.heading <= 0) return false;
+      for (let i = 0; i < 65 && rope.phase === 'haul'; i += 3) {
+        draw();
+        const sling = slings[load.site.kind];
+        const tip = load.body.position.clone();
+        tip.y += CONFIG.rope.hookHeight[load.site.kind];
+        if (!load.body.visible || !sling.visible || !cable.visible || !hook.visible
+          || hook.position.distanceTo(sling.position) > 0.001 || hook.position.distanceTo(tip) > 0.001) return false;
+        tick(3);
+      }
+      draw();
+      return rope.phase === 'idle' && load.site.saved && !load.body.visible && !hook.visible && !cable.visible;
+    }, level));
+    for (const key of [direction, 'd', 'r']) await page.keyboard.up(key);
+  }
+  assert.equal(await page.evaluate(() => qa.state.score), 625);
 }
 
 async function desktop(page) {
@@ -349,6 +394,9 @@ async function desktop(page) {
   });
   assert.ok(await page.evaluate(() => qa.state.turbulence > 0.5 && !qa.scene.weather
     && qa.scene.aircraft.body.rotation.z !== qa.state.heli.roll));
+  assert.match(await page.textContent('#warning'), /Losing control/);
+  assert.equal(await page.textContent('#wind'), 'Danger');
+  assert.equal(await page.locator('#alt.falling').count(), 1);
   await shot(page, 'storm-overhead');
   await page.evaluate(() => {
     const s = qa.state;
@@ -361,6 +409,7 @@ async function desktop(page) {
     tick();
   });
   await shot(page, 'survivor');
+  assert.equal(await page.locator('#alt.falling').count(), 0);
   await checkNoPickupRings(page);
   await page.evaluate(() => {
     qa.state.heli.alt = 26;
@@ -409,7 +458,8 @@ async function desktop(page) {
   });
   assert.equal(await page.evaluate(() => qa.state.heli.surface.land), false);
   assert.equal(await page.innerText('#location'), 'Open sea');
-  await checkCanceledLift(page);
+  await checkEmptyHook(page);
+  await checkMovingPickups(page);
 }
 
 async function tablet(page) {
@@ -464,7 +514,10 @@ async function tablet(page) {
     const site = world.crates[0];
     Object.assign(heli, { x: site.x, z: site.z, alt: 17.04, heading: -Math.PI / 2, level: 1, speed: 5.6 });
     qa.renderer.view.initialized = false;
+    tick();
+    draw();
   });
+  assert.match(await page.innerText('#guide'), /Approach lower or hover/);
   await page.tap('[data-key=Space]');
   await page.evaluate(() => { tick(2); draw(); });
   assert.match(await page.innerText('#guide'), /Slowing to hover/);
@@ -512,6 +565,46 @@ async function tablet(page) {
   await page.evaluate(() => { tick(130); draw(0.4); });
   assert.equal(await page.innerText('#rescued'), '1');
   await session.detach();
+
+  // Stage the return leg. Fly the remote landing with the regular controls
+  // and check that even a fully refueled helicopter still has a destination.
+  await page.evaluate(() => {
+    const s = qa.state;
+    for (const crate of s.world.crates) crate.saved = true;
+    s.cratesCollected = 5;
+    s.score = 2625;
+    s.fuel = 14;
+    const tower = s.world.buildings.find(b => b.kind === 'tower');
+    Object.assign(s.heli, { x: tower.x, z: tower.z, alt: 17.04, lift: 4 });
+    tick();
+    draw();
+  });
+  assert.match(await page.innerText('#guide'), /Find clear ground/);
+  await page.evaluate(() => {
+    Object.assign(qa.state.heli, { x: 6, z: 0 });
+    tick();
+    draw();
+  });
+  assert.match(await page.innerText('#guide'), /Hold Lower to deliver/);
+  assert.match(await page.innerText('#warning'), /Land on clear ground/);
+  await page.evaluate(() => {
+    const s = qa.state, pad = s.world.helipads[1];
+    Object.assign(s.heli, { x: pad.x, z: pad.z });
+    tick();
+    draw();
+  });
+  assert.match(await page.innerText('#guide'), /Lower for fuel.*Port Aurora/);
+  await key(page, 'f', 145);
+  assert.match(await page.innerText('#guide'), /Refueling.*Port Aurora/);
+  await page.evaluate(() => { tick(180); draw(); });
+  assert.equal(await page.innerText('#fuel'), '100%');
+  assert.match(await page.innerText('#guide'), /5\/5 aboard.*Port Aurora/);
+  await shot(page, 'ipad-return');
+  await checkLayout(page, hud);
+  await page.evaluate(() => { qa.state.timeLeft = 0.5; tick(32); draw(); });
+  assert.equal(await page.textContent('#heading'), 'Delivery incomplete');
+  assert.match(await page.innerText('#summary'), /Time ran out before delivery.*Port Aurora/);
+  await shot(page, 'ipad-timeout');
 }
 
 async function mobile(page) {
@@ -527,8 +620,9 @@ async function mobile(page) {
   await page.evaluate(() => draw());
   assert.equal(await page.innerText('#view'), 'S ↑');
   await page.tap('[data-key=KeyR]');
-  await page.evaluate(() => tick(5));
+  await page.evaluate(() => tick(25)); // Finish rotor spin-up before staging the approach.
   assert.equal(await page.evaluate(() => qa.state.status), 'running');
+  assert.equal(await page.evaluate(() => qa.state.heli.landed), false);
   await page.setViewportSize({ width: 375, height: 667 });
   await shot(page, 'compact');
   // Low approach over a nearby island.
@@ -553,7 +647,7 @@ async function mobile(page) {
     await page.evaluate(() => {
       const s = qa.state;
       const target = s.world.refugees[0];
-      s.heli.x = target.x + 18;
+      s.heli.x = target.x;
       s.heli.z = target.z;
       s.heli.alt = target.y + 12;
       qa.renderer.view.initialized = false;
@@ -561,6 +655,9 @@ async function mobile(page) {
       s.wind = 0.65;
     });
     await shot(page, 'wind-' + width);
+    assert.equal(await page.evaluate(() => qa.state.rope.phase), 'preview');
+    assert.equal(await page.textContent('#guide'), '');
+    assert.match(await page.textContent('#warning'), /Turn away now/);
     await checkLayout(page, hud + ', #warning');
   }
   await page.setViewportSize({ width: 844, height: 390 });

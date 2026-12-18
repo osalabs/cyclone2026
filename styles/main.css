@@ -154,6 +154,8 @@ kbd { display: inline-block; padding: 2px 5px; font: 800 13px Barlow, sans-serif
   mask-image: repeating-linear-gradient(90deg, #000 0 calc(20% - 2px), transparent calc(20% - 2px) 20%);
 }
 #instruments .height { color: #a4ddff; font-size: 21px }
+#alt.falling { color: var(--bad) }
+#alt.falling::before { content: '↓ '; font-family: sans-serif }
 #instruments #alt-bar { background: none; display: flex; gap: 3px; height: var(--step) }
 #alt-bar b { flex: 1; background: #d9eff32b; border-radius: 1px }
 #alt-bar .lit { background: #83d6ff }
@@ -164,6 +166,7 @@ kbd { display: inline-block; padding: 2px 5px; font: 800 13px Barlow, sans-serif
 #touch, .mobile-note { display: none }
 #guide, #warning { left: 50%; transform: translateX(-50%); width: max-content; text-align: center; padding: 9px 16px; line-height: 1.22; font-size: 17px }
 #guide { bottom: calc(var(--inset) + 58px); max-width: min(46%, 480px) }
+#guide.returning { color: #092b40; background: #ffd365; border-color: #ffeab3; font-weight: 700 }
 #warning { top: calc(var(--inset) + 60px); background: #992f25; max-width: 84% }
 #guide:empty, #warning:empty { display: none }
 

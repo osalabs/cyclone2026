@@ -26,5 +26,5 @@ export const CONFIG = {
   },
   plane: { radius: 4.6, altitudeBuffer: 1.8, warningDistance: 78 },
   camera: { tilt: 48, minTilt: 20, maxTilt: 80 },
-  cyclone: { far: 106, mid: 64, near: 28, core: 10 },
+  cyclone: { far: 172, mid: 116, near: 52, core: 17 },
 };

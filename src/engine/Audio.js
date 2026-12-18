@@ -357,9 +357,10 @@ export class AudioSystem {
       this.#tone(ctx, 210, t + 0.03, 0.14, 'triangle', 0.084);
       return;
     }
-    if (name === 'pickupCrateComplete') {
+    if (name === 'pickupCrateComplete' || name === 'cargoReady') {
       this.#tone(ctx, 320, t, 0.08, 'triangle', 0.105);
       this.#tone(ctx, 460, t + 0.07, 0.12, 'triangle', 0.095);
+      if (name === 'cargoReady') this.#tone(ctx, 640, t + 0.18, 0.34, 'triangle', 0.12);
       return;
     }
     if (name === 'pickupRefugeeAttach') {

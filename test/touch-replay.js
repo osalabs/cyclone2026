@@ -49,8 +49,13 @@ export async function replayTouchFlight(page, shot) {
   assert.equal(await page.innerText('#location'), 'Fern');
   assert.equal(await page.innerText('#fuel'), '100%');
 
-  // Northeast across the channel, then up the northern chain.
-  await fly('r81 a2 w70 t924 b53 a11 w27 t157 b33 v v a11 w55 t196 b46 d11 w27 t118 b33');
+  // Shelter on Fern for 58 seconds while the cyclone crosses the route,
+  // then fly northeast across the channel and up the northern chain.
+  await fly('t720');
+  await shot(page, 'touch-shelter');
+  assert.match(await page.innerText('#warning'), /Wait on the ground/);
+  assert.doesNotMatch(await page.innerText('#guide'), /lift off/);
+  await fly('t2760 r81 a2 w70 t924 b53 a11 w27 t157 b33 v v a11 w55 t196 b46 d11 w27 t118 b33');
   await fly('f130 r42 a65 w26 t83 b33 f210');
   assert.equal(await page.innerText('#crates'), '3/5');
   assert.equal(await page.innerText('#location'), 'Pandan');
@@ -63,9 +68,12 @@ export async function replayTouchFlight(page, shot) {
   await fly('r42 a5 w55 t153 b46 a3 w55 t207 b46 a22 w54 t170 b46 d14 w28 t119 b33 w7 t16 b26 f143');
   assert.equal(await page.innerText('#crates'), '5/5');
   assert.equal(await page.locator('#cargo .aboard').count(), 5);
+  assert.match(await page.innerText('#guide'), /Land on Port Aurora/);
+  await shot(page, 'touch-return');
   await fly('r42 d98 v w70 t659 b53 a4 w41 t123 b40 d24 w28 t87 b33 f194');
   await shot(page, 'touch-complete');
   assert.equal(await page.textContent('#heading'), 'Mission complete');
+  assert.match(await page.innerText('#summary'), /Five crates delivered to Port Aurora/);
   assert.equal(await page.textContent('#guide'), '');
   assert.equal(await page.textContent('#lives'), '3');
   await session.detach();

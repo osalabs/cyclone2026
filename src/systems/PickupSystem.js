@@ -1,5 +1,7 @@
 import { CONFIG } from '../config.js';
-import { distance } from './utils.js';
+import { clamp, distance } from './utils.js';
+
+const points = { crate: 500, person: 125 };
 
 export function rescueRadius(target) {
   return target.kind === 'crate' ? CONFIG.rope.crateRadius : CONFIG.rope.personRadius;
@@ -7,6 +9,12 @@ export function rescueRadius(target) {
 
 function heightAbove(h, site) {
   return h.alt - CONFIG.clearance - site.y;
+}
+
+// Allow first gear in either direction, including the last part of a
+// glide. Selecting hover while still moving fast doesn't bypass the limit.
+export function canWinchAtSpeed(heli) {
+  return Math.abs(heli.level) <= 1 && Math.abs(heli.speed) <= CONFIG.speedStep + 0.1;
 }
 
 // Keep the pickup area centered on the skids while the outboard hoist
@@ -23,18 +31,18 @@ function cableOffset(heli, site) {
 // The shadow, approach assist and cable all use the same ground position.
 export function siteBelow({ heli, world, rope }, margin = 0) {
   if (heli.landed || heli.landing) return;
-  // A grazing first-gear pass can coast about 0.2 m outside the clearing
-  // as the skids settle. Allow that motion only after acquiring the site.
+  // Start only inside the clearing. Let the hook finish reaching across
+  // a grazing pass while the load is still within preview distance.
   const eligible = site => {
-    const slack = rope.approach === site || rope.target === site ? 0.3 : 0;
-    return !site.saved && distance(site, heli) <= rescueRadius(site) + Math.max(margin, slack);
+    const slack = rope.target === site ? CONFIG.rope.previewMargin : margin;
+    return !site.saved && distance(site, heli) <= rescueRadius(site) + slack;
   };
   return world.crates.find(eligible) ?? world.refugees.find(eligible);
 }
 
 function winchTarget(state) {
   const { heli } = state;
-  if (heli.level || Math.abs(heli.speed) > 1 || heli.vertical > 0.1) return;
+  if (!canWinchAtSpeed(heli) || heli.vertical > 0.1) return;
   const site = siteBelow(state);
   if (!site) return;
   const height = heightAbove(heli, site);
@@ -63,7 +71,7 @@ function preview(state, dt) {
   const { heli, rope } = state;
   const { previewMargin, previewLength, dropSpeed } = CONFIG.rope;
   const site = siteBelow(state, previewMargin);
-  if (!site || site === heli.bypass) return false;
+  if (!site) return false;
   // Leave the hook hanging clear of the load. Speed, height and precise
   // alignment are checked separately before any attachment or sound.
   const length = Math.min(previewLength, -cableOffset(heli, site).y - 0.85);
@@ -73,13 +81,52 @@ function preview(state, dt) {
   return true;
 }
 
+function attach(state) {
+  const { rope } = state;
+  const site = rope.target;
+  const crate = site.kind === 'crate';
+  // Contact secures the load, even if the aircraft crashes during haul.
+  site.saved = true;
+  if (crate) state.cratesCollected++;
+  else state.refugeesSaved++;
+  state.score += points[site.kind];
+  state.sounds.push(crate ? 'pickupCrateAttach' : 'pickupRefugeeAttach');
+  rope.phase = 'haul';
+  rope.haulStart = { ...rope.offset, length: rope.length };
+}
+
+function haul(state, dt) {
+  const { heli, rope } = state;
+  // Reel in the cable that was paid out at contact. The load follows
+  // the hoist from here on, independent of its old ground position.
+  const start = rope.haulStart;
+  rope.progress = Math.min(1, rope.progress + dt * CONFIG.rope.haulSpeed / Math.max(3, start.length));
+  const remaining = 1 - rope.progress;
+  const swing = remaining ** 3;
+  const lag = clamp(heli.speed * 0.08, -1.4, 1.4) * 4 * rope.progress * remaining;
+  rope.offset.x = start.x * swing - Math.sin(heli.heading) * lag;
+  rope.offset.z = start.z * swing + Math.cos(heli.heading) * lag;
+  rope.offset.y = start.y * remaining;
+  rope.length = Math.hypot(rope.offset.x, rope.offset.y, rope.offset.z);
+  if (remaining) return;
+
+  const crate = rope.target.kind === 'crate';
+  state.notice = (crate ? 'Medical crate' : 'Survivor rescued') + '  +' + points[rope.target.kind];
+  state.noticeTime = 2.1;
+  const cue = crate ? 'pickupCrateComplete' : 'pickupRefugeeComplete';
+  state.sounds.push(crate && state.cratesCollected === CONFIG.crateCount ? 'cargoReady' : cue);
+  rope.target = rope.haulStart = null;
+  rope.phase = 'idle';
+  rope.progress = 0;
+}
+
 export function updateWinch(state, dt) {
   const { heli, rope } = state;
-  const { dropSpeed, retractSpeed, haulSpeed } = CONFIG.rope;
+  if (rope.phase === 'haul') return haul(state, dt);
+  const { dropSpeed, retractSpeed } = CONFIG.rope;
   const next = winchTarget(state);
   if (rope.target && rope.target !== next) {
     rope.target = null;
-    heli.winchHold = false;
     rope.phase = 'retract';
     rope.progress = 0;
   }
@@ -97,40 +144,5 @@ export function updateWinch(state, dt) {
     rope.progress = 0;
   }
 
-  const crate = next.kind === 'crate';
-  const offset = cableOffset(heli, next);
-  const { x, y: vertical, z } = offset;
-  const cue = crate ? 'pickupCrate' : 'pickupRefugee';
-  if (rope.phase === 'drop') {
-    if (moveHook(rope, offset, dropSpeed * dt)) {
-      rope.phase = 'haul';
-      rope.progress = 0;
-      rope.swing = 1;
-      state.sounds.push(cue + 'Attach');
-    }
-  } else {
-    const length = Math.hypot(x, vertical, z);
-    rope.progress = Math.min(1, rope.progress + dt * haulSpeed / Math.max(3, length));
-    // A hanging load swings underneath the pulley before it reaches the
-    // cabin. Dampen its lateral offset faster than the vertical rise.
-    const remaining = 1 - rope.progress;
-    rope.swing = remaining ** 3;
-    rope.offset.x = x * rope.swing;
-    rope.offset.y = vertical * remaining;
-    rope.offset.z = z * rope.swing;
-    rope.length = Math.hypot(rope.offset.x, rope.offset.y, rope.offset.z);
-    if (rope.progress === 1) {
-      next.saved = true;
-      if (crate) state.cratesCollected++;
-      else state.refugeesSaved++;
-      const points = crate ? 500 : 125;
-      state.score += points;
-      state.notice = (crate ? 'Medical crate' : 'Survivor rescued') + '  +' + points;
-      state.noticeTime = 2.1;
-      state.sounds.push(cue + 'Complete');
-      rope.target = null;
-      rope.phase = 'idle';
-      rope.progress = 0;
-    }
-  }
+  if (moveHook(rope, cableOffset(heli, next), dropSpeed * dt)) attach(state);
 }

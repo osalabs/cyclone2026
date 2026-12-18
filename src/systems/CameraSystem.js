@@ -6,6 +6,7 @@ export class CameraSystem {
   tilt = CONFIG.camera.tilt;
   north = true;
   focus = new THREE.Vector3();
+  offset = new THREE.Vector3();
   direction = new THREE.Vector3();
   initialized = false;
   viewportHeight = 768;
@@ -17,13 +18,16 @@ export class CameraSystem {
     const height = Math.max(0, heli.alt - CONFIG.clearance);
     const distance = (37 + height * 1.06) * Math.max(1, Math.min(1.42, 0.95 / camera.aspect));
     const portrait = camera.aspect < 0.85;
-    const lead = clamp(heli.speed * 0.29, -6, 6) * (portrait ? 0.65 : 1);
+    const lead = clamp(heli.speed * 0.22, -4.4, 4.4) * (portrait ? 0.55 : 1);
     this.direction.set(Math.sin(heli.heading) * lead, -height * 0.42, -Math.cos(heli.heading) * lead);
     if (!this.initialized || this.focus.distanceTo(heliPosition(heli)) > 38) {
-      this.focus.copy(heliPosition(heli));
+      this.offset.copy(this.direction);
       this.initialized = true;
     }
-    this.focus.lerp(this.direction.add(heliPosition(heli)), 1 - Math.exp(-14 * dt));
+    // Smooth only the look-ahead. Filtering absolute world coordinates
+    // changes the helicopter's screen position when frame durations vary.
+    this.offset.lerp(this.direction, 1 - Math.exp(-14 * dt));
+    this.focus.copy(heliPosition(heli)).add(this.offset);
     camera.position.copy(this.focus);
     camera.position.y += Math.sin(angle) * distance;
     camera.position.z += Math.cos(angle) * distance * sign;

@@ -1,6 +1,6 @@
 # Cyclone 2026 · ZX Rescue
 
-Fly a rescue helicopter across a seeded archipelago. Recover five medical crates and land at Port Aurora before the six-minute timer expires. Pick up survivors for extra points. A completed round carries your score and remaining aircraft into a new archipelago with a faster storm.
+Fly a rescue helicopter across a seeded archipelago. Recover five medical crates and land on **Port Aurora** before the six-minute timer expires. Survivors earn bonus points. Choose **Next round** after delivery to carry your score and remaining lives into a new archipelago with a faster storm.
 
 ## Start a flight
 
@@ -18,8 +18,10 @@ Open [the game](http://127.0.0.1:8000/) in a browser with WebGL enabled. The tit
 
 1. **Fuel and lift off.** The tank fills in five audible 20% steps. The blades turn silently while you wait. Tap **R** to rise one level or hold to climb. The motor starts as soon as you command takeoff. The skids leave the pad about a quarter of a second later. You start facing west. Use level 4 for cruising.
 2. **Search by sight.** Hold **W** for speed +4 or +5 over open water. Release to cruise and tap **S** to slow down as the coast comes into view. Turn with **A** and **D**. Look for gold medical crates and waving survivors. Fly past the island center and flip the view with **V** to check behind ridges.
-3. **Watch for the hook.** The empty hook drops as you pass near a survivor or crate, even high above it. Tap **Space** early to coast into a hover. Allow about 12 m to stop at +5 and just over 1 m at +1. Center the cabin’s shadow on the pickup, then hold **F**. Descent stops when the winch can reach the load. If you are already too low, tap **R**. A pass at speed +1 or −1 within reach also brakes for pickup when you release the speed control. Hold position until the score appears.
-4. **Return.** Each crate you recover fills one gold box. When all five are full, fly back to Port Aurora at the center of the map. Hover over the orange H and hold **F** to touch down. Two outlying islands also have fuel pads. A low fuel warning appears at 30%. Striking water, an obstacle or an aircraft, landing too fast, or running out of fuel costs a life. You keep the supplies you have collected.
+3. **Pick up on the move.** Make a low pass at **+1 or −1** with your shadow over a survivor or crate. The helicopter keeps your speed. The empty hook can drop on a faster or higher pass, but it needs time to reach the load. The instant you hear it catch, you earn the points and can turn, climb or accelerate while the winch reels in.
+4. **Deliver the crates.** Each crate fills one gold box. A chime sounds when the fifth crate comes aboard. Fly back to the highlighted Port Aurora in the center of the map. Hover over the orange H or any clear ground on that island and hold **F** to touch down. A safe landing completes the mission immediately.
+
+The two remote H pads let you refuel and wait out bad weather. The clock keeps running while you are there. A low fuel warning appears at 30%. Striking water, an obstacle or an aircraft, landing too fast, or running out of fuel costs a life. You keep the supplies you have collected. If you crash after the last pickup, take off and land safely at home to finish.
 
 A crate earns 500 points and a survivor earns 125. Returning to base awards 5 points per remaining second, rounded up, plus 100 per remaining life.
 
@@ -32,6 +34,9 @@ The same seed and round reproduce the same terrain and rescue sites in this buil
 | First-round seed | What to look for |
 | --- | --- |
 | `TEMPEST` | A spread-out first flight with short approaches and long crossings |
+| `SEAFOAM` | Fly west from home at height 4. As you approach Umbra, slow to +1 and descend to height 2 to catch a crate on the move. |
+| `COAST` | Try the same westbound approach to rescue a survivor on a more distant Umbra. |
+| `MONSOON` | Climb to level 4, then fly west at +5. Try turning right at the first wind warning. Holding course takes you into the core. |
 | `ZXRESCUE` | A more challenging open-ocean search with long legs between islands |
 | `COVE` | A winding strait with islands on both banks |
 | `THUNDER` | Several chains leading away from home |
@@ -56,7 +61,11 @@ The height gauge shows the selected flight level. Levels 1–5 put the skids at 
 
 **The helicopter holds altitude across the shoreline.** Fly too low into rising terrain and you will crash. The winch works between 1.5 and 7 m above the pickup. A hillside can bring a crate within reach at level 3 even when level 2 would be too low. Strong downdrafts can still push you toward the ground.
 
-The small, noninteractive map shows island names, your heading, passing planes and the moving storm. Supplies, survivors and helipads are only visible in the world. The cyclone itself is invisible from the cockpit. Look for the red swirl on the map, watch the wind gauge and steer clear if the helicopter starts shaking. Avoid aircraft near the flight ceiling.
+For a stationary pickup, tap **Space** or **Hover** early. Allow about 12 m to stop at +5 and just over 1 m at +1. Center the helicopter’s shadow on the pickup and hold **F** or **Lower**. The descent levels off within winch reach. Release and press again to descend further. If you are already too low, tap **R** or **Rise**.
+
+The small, noninteractive map shows island names, your heading, passing planes and the moving storm. Supplies, survivors and helipads are only visible in the world. The cyclone itself is invisible from the cockpit.
+
+**Turn away at the first wind warning.** The outer red circle marks the reach of sideways gusts. Inside the darker band, steering and thrust fade as the wind spins the helicopter. A red down arrow beside your selected height means the downdraft is forcing you lower. Even full climb cannot overcome the core. If you are already on the ground, wait for the storm to pass.
 
 The speaker button toggles sound. The main rotor uses the four plain blades and apparent rotation of the earlier build. At higher speeds it can appear to spin backward, depending on the frame rate. The tail rotor has its own speed curve to keep it moving visibly through second gear. The blade beat accelerates from 12 pulses per second in hover to 24 at full speed in calm air.
 
@@ -65,7 +74,7 @@ The speaker button toggles sound. The main rotor uses the four plain blades and 
 - `src/world/Geography.js` chooses island sizes, leaves open-water passages between them and shapes the terrain. `Surface.js` interpolates the same triangles as the rendered terrain.
 - `src/world/WorldGen.js` distributes supplies by distance, selects two widely separated fuel stops, grades clearings and reserves space for settlements and trees.
 - `src/systems/Mission.js` runs the fixed 60 Hz simulation independently of WebGL, the DOM and audio. Seed and round determine coastlines, placements, weather and traffic. Old versions used a different map generator.
-- `src/world/FlightScene.js` renders the simulation. The meshes are built in code, with batched rigid parts, instanced trees, and separate moving joints. [Helicopter preview](http://127.0.0.1:8000/?debug=heli) supports drag and wheel zoom.
+- `src/systems/FlightMotion.js` interpolates the helicopter's pose between physics ticks. `src/world/FlightScene.js` uses that same pose for the model and camera. The meshes are built in code, with batched rigid parts, instanced trees, and separate moving joints. [Helicopter preview](http://127.0.0.1:8000/?debug=heli) supports drag and wheel zoom.
 - `src/ui/` contains the flight display and named minimap. `src/main.js` manages menus, lifecycle, input and sound.
 
 ## Verification
@@ -85,7 +94,7 @@ npm ci
 npm run test:browser
 ```
 
-The Playwright suite serves files directly from the checkout, replaces the frame scheduler with a controlled clock, and sends keyboard events through a complete mission. It checks the actual skid heights in both turns, the empty hook and interrupted lifts, touch layouts, map contents, motor audio before liftoff and during flight, pause, retry, WebGL resource counts and console errors. The 375 × 667 touch replay in `test/touch-replay.js` repeats a flight planned from screenshots of the THUNDER seed. It uses touch inputs for a survivor rescue, five crates, two fuel stops and the final landing. A separate tablet check uses simultaneous touches, slides a thumb across the steering pad, checks the shadow and lift guide, and holds Lower for a pickup. It checks both orientations at iPad screen sizes. This verifies the route under a controlled clock. Physical phone performance and first-time player experience need separate testing. Storm and crash screenshots use separately staged scenarios. A final pass opens the packaged copy offline with the real frame scheduler and flies from the home pad. Captures go to `.playtest/screens/`.
+The Playwright suite serves files directly from the checkout, replaces the frame scheduler with a controlled clock, and sends keyboard events through a complete mission. It checks the actual skid heights in both turns, empty hook retraction, forward and reverse pickups, and acceleration during a lift, touch layouts, map contents, motor audio before liftoff and during flight, pause, retry, WebGL resource counts and console errors. The 375 × 667 touch replay in `test/touch-replay.js` repeats a flight planned from screenshots of the THUNDER seed. It uses touch inputs for a survivor rescue, five crates, two fuel stops and the final landing. A separate tablet check uses simultaneous touches, slides a thumb across the steering pad, checks the shadow and lift guide, and holds Lower for a pickup. It checks both orientations at iPad screen sizes. This verifies the route under a controlled clock. Physical phone performance and first-time player experience need separate testing. Storm and crash screenshots use separately staged scenarios. A final pass opens the packaged copy offline with the real frame scheduler and flies from the home pad. Captures go to `.playtest/screens/`.
 
 ## Credits
 

@@ -10,7 +10,9 @@ export function startLoop(update, render) {
       update();
       accumulator -= CONFIG.fixedDt;
     }
-    render(dt);
+    // Paint between the two most recent simulation steps, even on
+    // displays that present several frames during a single step.
+    render(dt, accumulator / CONFIG.fixedDt);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

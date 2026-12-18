@@ -1,5 +1,5 @@
 import { CONFIG } from '../config.js';
-import { siteBelow } from './PickupSystem.js';
+import { canWinchAtSpeed, siteBelow } from './PickupSystem.js';
 import { clamp, lerp, TAU } from './utils.js';
 
 export function spawnHelicopter(world) {
@@ -9,7 +9,7 @@ export function spawnHelicopter(world) {
     x: pad.x, z: pad.z, alt: surface.y + CONFIG.clearance,
     heading: -Math.PI / 2, speed: 0, level: 0, vertical: 0,
     engineRps: CONFIG.rotor.idleRps, rotorAngle: 0, tailAngle: 0, spinUp: 0,
-    lift: 0, liftInput: 0, liftRepeat: 0, brake: null, bypass: null,
+    lift: 0, liftInput: 0, liftRepeat: 0, brake: null,
     throttle: 0, repeat: 0, pitch: 0, roll: 0, surface,
     landed: true, landing: false, winchHold: false, height: 0,
   };
@@ -46,7 +46,7 @@ export function brakeTime(speed) {
   return 0.3 + 0.02 * Math.abs(speed);
 }
 
-function travel(h, dt) {
+function travel(h, shear, dt) {
   let heading = h.heading;
   const before = h.speed;
   if (!h.level && before) {
@@ -56,7 +56,8 @@ function travel(h, dt) {
     if (!h.speed) h.brake = null;
   } else {
     h.brake = null;
-    h.speed = lerp(before, h.level * CONFIG.speedStep, 1 - Math.exp(-11 * dt));
+    const thrust = h.level * CONFIG.speedStep * (1 - 0.75 * shear);
+    h.speed = lerp(before, thrust, 1 - Math.exp(-11 * dt));
   }
   const displacement = (h.level ? h.speed : (before + h.speed) / 2) * dt;
   h.x += Math.sin(heading) * displacement;
@@ -79,27 +80,22 @@ function selectHeight(h, direction, dt) {
   h.liftInput = direction;
 }
 
-function approach(state, vertical, throttle, previousLift) {
-  const { heli: h, rope } = state;
+function holdWinchHeight(state, vertical, previousLift) {
+  const h = state.heli;
+  // Keep a held Lower command at the captured level even if the hook
+  // misses. Otherwise a flyby could silently turn into a landing attempt.
+  if (vertical >= 0 || h.landing) h.winchHold = false;
+  if (vertical >= 0 || h.winchHold || !canWinchAtSpeed(h)) return;
   const site = siteBelow(state);
-  rope.approach = null;
-  if (h.bypass !== site) h.bypass = null;
-  if (vertical >= 0 || throttle || h.landing) h.winchHold = false;
-  if (!site || vertical > 0) return;
-  // A deliberate departure from a lift must work even in first gear.
-  if (throttle && (rope.target || h.brake)) h.bypass = site;
-  if (h.bypass || throttle || Math.abs(h.level) > 1 || Math.abs(h.speed) > CONFIG.speedStep + 0.1) return;
+  if (!site) return;
   // Capture the first reachable step on the way down. A high island
   // can put a site within winch reach at a higher flight level.
   const inRange = level => {
     const clearance = CONFIG.heights[level] - site.y;
     return clearance >= CONFIG.rope.minHeight && clearance <= CONFIG.rope.maxHeight;
   };
-  if (vertical < 0 && inRange(previousLift)) h.lift = previousLift;
-  if (!inRange(h.lift)) return;
-  if (h.level || h.brake) rope.approach = site;
-  h.level = 0;
-  if (vertical < 0) h.winchHold = true;
+  if (inRange(previousLift)) h.lift = previousLift;
+  h.winchHold = inRange(h.lift);
 }
 
 function changeHeight(h, turbulence, dt) {
@@ -133,14 +129,13 @@ export function fly(state, input, dt) {
     h.landed = false;
   }
 
-  const yawRate = turn * CONFIG.turnDegPerSec * Math.PI / 180;
+  const yawRate = turn * CONFIG.turnDegPerSec * Math.PI / 180 * (1 - 0.9 * state.shear);
   h.heading += yawRate * dt;
   if (input.pressed('KeyL') && h.surface.land && h.height <= CONFIG.rope.maxHeight) h.landing = true;
   if (vertical > 0 || throttle) h.landing = false;
   h.repeat -= dt;
   if (input.down('Space') || h.landing) {
     h.level = 0;
-    h.bypass = null;
   } else if (throttle && (throttle !== h.throttle || h.repeat <= 0 || input.pressed('KeyW') || input.pressed('KeyS'))) {
     h.level = clamp(h.level + throttle, -CONFIG.speedLevels, CONFIG.speedLevels);
     h.repeat = h.throttle === throttle ? 0.19 : 0.36;
@@ -148,8 +143,8 @@ export function fly(state, input, dt) {
   h.throttle = throttle;
   // Assisted landing finishes the flare before committing to touchdown.
   if (h.landing) h.lift = h.speed ? Math.max(1, h.lift) : 0;
-  approach(state, vertical, throttle, previousLift);
-  travel(h, dt);
+  holdWinchHeight(state, vertical, previousLift);
+  travel(h, state.shear, dt);
   changeHeight(h, state.turbulence, dt);
   // The nose points along local +Z, so positive roll lowers the right
   // skid (-X). Scale down the coordinated bank for the arcade turn rate.
